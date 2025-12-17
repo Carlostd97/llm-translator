@@ -1,0 +1,24 @@
+=
+{{ (() => {
+  const fn = ($('On form submission').item.json['Tu Campana'] && $('On form submission').item.json['Tu Campana'].filename)
+    ? String($('On form submission').item.json['Tu Campana'].filename).toLowerCase()
+    : '';
+
+  const isSql = /\.sql$/i.test(fn);
+  const isPy  = /\.py$/i.test(fn);
+
+  const pyText  = $('IF: faltan email/archivo?').item.json.data || ''  ;
+
+
+  if (isSql) {
+    const sqlText = $node["Code: extrae SQL optimizado"]?.json?.sql_optimized || $json.data || '';
+    return 'Convierte a PySpark DataFrame API este SQL (ya optimizado). Devuelve SOLO un bloque ```python ... ```:\n```sql\n' + sqlText + '\n```';
+  }
+  if (isPy) {
+    return 'Refactoriza el siguiente script PySpark para alinearlo a las reglas corporativas. Devuelve SOLO un bloque ```python ... ``` con el código final:\n```python\n' + pyText + '\n```';
+  }
+
+  // Fallback si no se reconoce la extensión
+  const content = sqlText || pyText;
+  return 'Convierte a PySpark DataFrame API el contenido dado. Devuelve SOLO un bloque ```python ... ```:\n```\n' + content + '\n```';
+})() }}

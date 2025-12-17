@@ -1,0 +1,543 @@
+# @section: IGNORAR : la informacion del filtro test es solo para las pruebas en el notebook, no se considerará en la CONVERSION DE CODIGO y TAMPOCO EN LA LÓGICA, solo es para obtener muestras, si no tiene filtro considerarlo solo poner "filtro_test": ""
+
+tablas_input = [
+    {"tabla": "catalog_lhcl_desa_bcp.bcp_ddv_vdi_campaniavdi.hm_prospectoclientesegurocampaniaextensionvdi","filtro_test": ""},
+    {"tabla": "catalog_lhcl_desa_bcp.bcp_ddv_dyaanlytc_an_coeaam.hm_perfilpersonarubrocomercial", "filtro_test": ""},
+    {"tabla": "catalog_lhcl_desa_bcp.bcp_udv_int.h_cuentatarjetacredito","filtro_test": ""},
+    {"tabla": "catalog_lhcl_desa_bcp.bcp_udv_int.m_tarjetacredito","filtro_test": ""},
+    {"tabla": "catalog_lhcl_desa_bcp.bcp_udv_int.h_transaccioncuentatarjetacredito","filtro_test": ""},
+    {"tabla": "catalog_lhcl_desa_bcp.bcp_ddv_vdi_campaniavdi.md_desproductocampaniavdi","filtro_test": ""},
+    {"tabla": "catalog_lhcl_desa_bcp.bcp_ddv_seg_modvinteligente.hm_scorepropensioncomprasegurosossalud","filtro_test": ""},
+    {"tabla": "catalog_lhcl_desa_bcp.bcp_udv_int.h_suscripcionmensajeinstantaneo", "filtro_test": ""},
+    {"tabla": "catalog_lhcl_desa_bcp.bcp_udv_int.m_afiliadobancamovil", "filtro_test": ""},
+    {"tabla": "catalog_lhcl_desa_bcp.bcp_udv_int.m_cliente", "filtro_test": ""}
+]
+
+generador = GeneradorCodigo(spark=spark,
+                            tablas_input=tablas_input,
+                            tablas_output=[f"catalog_lhcl_desa_bcp.bcp_ddv_vdi_campaniavdi.hm_clientecanalcontactabilidadcampaniasegurovdi",f"catalog_lhcl_desa_bcp.bcp_ddv_vdi_campaniavdi.hm_clientecanalcontactabilidadcampaniasegurovdi_rej"])
+print(generador.generar_codigo_poo_tablas(con_inputs=False))
+
+
+# COMMAND ----------
+
+# @section: TABLAS
+
+class Tablas:
+	class HM_CLIENTECANALCONTACTABILIDADCAMPANIASEGUROVDI:
+		CODCLAVEPARTYCLI = 'codclavepartycli'
+		TIPROLCLI = 'tiprolcli'
+		CODPRODUCTOVDI = 'codproductovdi'
+		CODCAMPANIAVDI = 'codcampaniavdi'
+		CODINTERNOCOMPUTACIONAL = 'codinternocomputacional'
+		CODCLAVEUNICOCLI = 'codclaveunicocli'
+		DESPRODUCTOVDI = 'desproductovdi'
+		DESCAMPANIAVDI = 'descampaniavdi'
+		TIPCANALCONTACTABILIDADCLIVDI = 'tipcanalcontactabilidadclivdi'
+		DESTIPCANALCONTACTABILIDADCLIVDI = 'destipcanalcontactabilidadclivdi'
+		FECINICIOVIGENCIASEGURO = 'feciniciovigenciaseguro'
+		FECFINVIGENCIASEGURO = 'fecfinvigenciaseguro'
+		DESCOMENTARIOCAMPANIA = 'descomentariocampania'
+		CODPILOTOCONTROLVDI = 'codpilotocontrolvdi'
+		DESPILOTOCONTROLVDI = 'despilotocontrolvdi'
+		DESGLOSAFINALIDADPILOTOCONTROL = 'desglosafinalidadpilotocontrol'
+		FLGCLIENVIOCOMUNICACION = 'flgclienviocomunicacion'
+		FECRUTINA = 'fecrutina'
+		FECACTUALIZACIONREGISTRO = 'fecactualizacionregistro'
+		TIPFRECUENCIAREGISTRO = 'tipfrecuenciaregistro'
+		CODMES = 'codmes'
+		@staticmethod
+		def obtener_nombre_tabla_completo(catalogo):
+			return f'{catalogo}.{Tablas.HM_CLIENTECANALCONTACTABILIDADCAMPANIASEGUROVDI.obtener_nombre_esquema()}.{Tablas.HM_CLIENTECANALCONTACTABILIDADCAMPANIASEGUROVDI.obtener_nombre_tabla()}'
+		@staticmethod
+		def obtener_nombre_tabla():
+			return f'hm_clientecanalcontactabilidadcampaniasegurovdi'
+		@staticmethod
+		def obtener_nombre_esquema():
+			return f'bcp_ddv_vdi_campaniavdi'
+		@staticmethod
+		def obtener_particiones():
+			return ['codmes']
+	class HM_CLIENTECANALCONTACTABILIDADCAMPANIASEGUROVDI_REJ:
+		CODCLAVEPARTYCLI = 'codclavepartycli'
+		TIPROLCLI = 'tiprolcli'
+		CODPRODUCTOVDI = 'codproductovdi'
+		CODCAMPANIAVDI = 'codcampaniavdi'
+		CODINTERNOCOMPUTACIONAL = 'codinternocomputacional'
+		CODCLAVEUNICOCLI = 'codclaveunicocli'
+		DESPRODUCTOVDI = 'desproductovdi'
+		DESCAMPANIAVDI = 'descampaniavdi'
+		TIPCANALCONTACTABILIDADCLIVDI = 'tipcanalcontactabilidadclivdi'
+		DESTIPCANALCONTACTABILIDADCLIVDI = 'destipcanalcontactabilidadclivdi'
+		FECINICIOVIGENCIASEGURO = 'feciniciovigenciaseguro'
+		FECFINVIGENCIASEGURO = 'fecfinvigenciaseguro'
+		DESCOMENTARIOCAMPANIA = 'descomentariocampania'
+		CODPILOTOCONTROLVDI = 'codpilotocontrolvdi'
+		DESPILOTOCONTROLVDI = 'despilotocontrolvdi'
+		DESGLOSAFINALIDADPILOTOCONTROL = 'desglosafinalidadpilotocontrol'
+		FLGCLIENVIOCOMUNICACION = 'flgclienviocomunicacion'
+		FECRUTINA = 'fecrutina'
+		FECACTUALIZACIONREGISTRO = 'fecactualizacionregistro'
+		TIPFRECUENCIAREGISTRO = 'tipfrecuenciaregistro'
+		TIPOREJECT = 'tiporeject'
+		CODMES = 'codmes'
+		@staticmethod
+		def obtener_nombre_tabla_completo(catalogo):
+			return f'{catalogo}.{Tablas.HM_CLIENTECANALCONTACTABILIDADCAMPANIASEGUROVDI_REJ.obtener_nombre_esquema()}.{Tablas.HM_CLIENTECANALCONTACTABILIDADCAMPANIASEGUROVDI_REJ.obtener_nombre_tabla()}'
+		@staticmethod
+		def obtener_nombre_tabla():
+			return f'hm_clientecanalcontactabilidadcampaniasegurovdi_rej'
+		@staticmethod
+		def obtener_nombre_esquema():
+			return f'bcp_ddv_vdi_campaniavdi'
+		@staticmethod
+		def obtener_particiones():
+			return ['codmes']
+
+
+# COMMAND ----------
+
+# @section: DECLARACION_PARAMETROS
+dbutils.widgets.text("PRM_SPARK_FECHA_RUTINA", "#PRM_FECHA_RUTINA#")
+dbutils.widgets.text("PRM_SPARK_ESQUEMA_DDV_CAMPANIAVDI", "bcp_ddv_vdi_campaniavdi")
+dbutils.widgets.text("PRM_SPARK_CATALOG", "V_CATALOG")
+dbutils.widgets.text("PRM_SPARK_ADOBE_PATH", "V_ADOBE_PATH")
+dbutils.widgets.text("PRM_SPARK_ESQUEMA_UDV_INT", "bcp_udv_int")
+dbutils.widgets.text("PRM_SPARK_MONITOREO", "1")
+dbutils.widgets.text("PRM_SPARK_ESQUEMA_DDV_DYAANLYTC_AN_COEAAM", "bcp_ddv_dyaanlytc_an_coeaam")
+dbutils.widgets.text("PRM_SPARK_ESQUEMA_DDV_SEG_MODVINTELIGENTE", "bcp_ddv_seg_modvinteligente")
+
+# @section: LECTURA_PARAMETROS
+FECHA_RUTINA = dbutils.widgets.get("PRM_SPARK_FECHA_RUTINA")
+prm_spark_esquema_ddv_campaniavdi = dbutils.widgets.get("PRM_SPARK_ESQUEMA_DDV_CAMPANIAVDI")
+prm_spark_esquema_udv_int = dbutils.widgets.get("PRM_SPARK_ESQUEMA_UDV_INT")
+prm_spark_esquema_ddv_dyaanlytc_an_coeaam = dbutils.widgets.get("PRM_SPARK_ESQUEMA_DDV_DYAANLYTC_AN_COEAAM")
+prm_spark_esquema_ddv_seg_modvinteligente = dbutils.widgets.get("PRM_SPARK_ESQUEMA_DDV_SEG_MODVINTELIGENTE")
+catalogo = dbutils.widgets.get("PRM_SPARK_CATALOG")
+prm_spark_environment = dbutils.widgets.get("PRM_SPARK_ENVIRONMENT")
+
+# @section: IMPORTS
+from pyspark.sql.functions import col,max,trim,upper,row_number,rand,lit,current_timestamp, when,concat,round,\
+expr, countDistinct, sum,  min, date_format, add_months, current_date,count_distinct, ntile, max_by, count,coalesce,to_date,percentile_approx,regexp_replace,substring,datediff,last_day,avg, broadcast
+from pyspark.sql.window import Window
+from pyspark.sql.types import IntegerType
+
+
+# COMMAND ----------
+
+# @section: LOGICA : TODO DEBE ESTAR CREADO EN METODOS QUE PERMITAN DIVIDIR EL DESARROLLO
+#VIAJES LATAM PASS
+# 1. Prospectos de clientes filtrados
+def get_hm_prospectocliente_filtrada(self) -> DataFrame:    ###acá está variable hm_prospectocliente_filtrada
+    # Leer la tabla completa
+    max_mes_prospectos = self._reader.read(
+        table="HM_PROSPECTOCLIENTESEGUROCAMPANIAEXTENSIONVDI",
+        schema="bcp_ddv_vdi_campaniavdi_vU",
+        catalog="catalog_lhcl_prod_bcp"
+    ).select(max("codmes").alias("max_codmes")).first()
+
+
+    # Filtrar el DataFrame según los criterios especificados
+    hm_prospectocliente_filtrada = prospectos_df.filter(
+        (col("codmes") == max_mes_prospectos["max_codmes"]) &
+        (trim(F.col("dessubsegmento")).isin("PYME", "CONSUMO", "BEX", "ENALTA")) &
+        (col("numedadcli").between(18, 50)) &
+        (col("flgclicontactablecorreoelectronico") == 1) &
+        (col("ctdctaahorro") >= 1) &
+        (col("flgleyproteccionusodatopersonal") == 1)
+    ).select(
+        "codclavepartycli", 
+        "tiprolcli", 
+        "codmes", 
+        "codinternocomputacional", 
+        "codclaveunicocli"
+    )
+
+    return hm_prospectocliente_filtrada
+
+
+# 2. Consumo en rubros específicos (último mes disponible)
+def get_hm_perfilpersonarubrocomercial_filtrada(self) -> DataFrame:  ###acá está la variable hm_perfilpersonarubrocomercial_filtrada
+    max_mes_perfil_df = self._reader.read(
+        table="hm_perfilpersonarubrocomercial",
+        schema="bcp_ddv_dyaanlytc_an_coeaam_v",
+        catalog="catalog_lhcl_prod_bcp"
+    ).select(F.max("codmes").alias("max_codmes")).first()
+	
+	
+	hm_perfilpersonarubrocomercial_df = self._reader.read(
+        table="hm_perfilpersonarubrocomercial",
+        schema="bcp_ddv_dyaanlytc_an_coeaam_v",
+        catalog="catalog_lhcl_prod_bcp"
+    ).filter(
+        (F.col("codmes") == max_mes_perfil_df["max_codmes"]) &
+        (F.trim(F.col("desrubrocomercial")) == "AEROLINEAS, VIAJES Y ALOJAMIENTO")
+    ).select("codclavepartycli").dropDuplicates()
+
+    return hm_perfilpersonarubrocomercial_df
+
+
+# 3. Productos activos que acumulan millas
+def get_h_cuentatarjetacredito_filtrada(self) -> DataFrame:  ###aqui se forma h_cuentatarjetacredito_filtrada
+    # Leer la tabla
+    h_cuentatarjetacredito_df = self._reader.read(
+        table="h_cuentatarjetacredito",
+        schema="bcp_udv_int_vu",
+        catalog="catalog_lhcl_prod_bcp"
+    ).filter(
+        (col("feccierre").isNull()) &
+        (
+            upper(F.col("desproducto")).like("%LAN%") |
+            upper(F.col("desproducto")).like("%LATAM%")
+        )
+    ).select("codclavepartycli", "codclavecta").dropDuplicates(["codclavepartycli", "codclavecta"])
+
+    return h_cuentatarjetacredito_df
+
+
+def get_m_tarjetacredito(self) -> DataFrame:  ### acá sale m_tarjetacredito_filtrada
+    m_tarjetacredito_df = self._reader.read(
+        table="M_TARJETACREDITO",
+        schema="bcp_udv_int_vu",
+        catalog="catalog_lhcl_prod_bcp")
+        .filter(col("flgtarjetaactiva") == "S")
+        .select(col("codclavecta"))
+		
+    return m_tarjetacredito_df
+
+
+# 5. Transacciones con recurrencia en últimos 3 meses
+def get_h_transaccioncuentatarjetacredito_filtrada(self) -> DataFrame:   ###de acá sale h_transaccioncuentatarjetacredito_filtrada
+    fecha_limite = (datetime.today() - relativedelta(months=3)).strftime("%Y%m")
+	
+    h_transaccion_df = self._reader.read(
+        table="h_transaccioncuentatarjetacredito",
+        schema="bcp_udv_int_vu",
+        catalog="catalog_lhcl_prod_bcp"
+    ).filter(
+        (F.date_format(F.col("fectrx"), "yyyyMM") >= fecha_limite) &
+        (F.col("mtotrx") >= 0)
+    ).select("codclavecta").dropDuplicates()
+
+    return h_transaccion_df
+
+
+# Obtener datos de producto/campaña
+def get_md_desproductocampaniavdi(self) -> DataFrame:  ### acá sale md_desproductocampaniavdi_df
+    md_desproductocampaniavdi_df = self._reader.read(
+        table="MD_DESPRODUCTOCAMPANIAVDI",
+        schema="bcp_ddv_vdi_campaniavdi_vu",
+        catalog="catalog_lhcl_prod_bcp")
+        .filter(col("codcampaniavdi") == "VIAJ0002")
+        .select("codcampaniavdi", "codproductovdi","desproductovdi", "descampaniavdi")
+		
+    return md_desproductocampaniavdi_df 
+
+
+# @section: INICIO
+# 6. Base final con todos los filtros aplicados
+base_final = get_hm_prospectocliente_filtrada().alias("t1") \
+    .join(
+        get_hm_perfilpersonarubrocomercial_filtrada().alias("t2"),
+        F.trim(F.col("t1.codclavepartycli")) == F.trim(F.col("t2.codclavepartycli")),
+        "inner"
+    ) \
+    .join(
+        get_h_cuentatarjetacredito_filtrada().alias("t3"),
+        F.trim(F.col("t1.codclavepartycli")) == F.trim(F.col("t3.codclavepartycli")),
+        "inner"
+    ) \
+    .join(
+        get_m_tarjetacredito().alias("t4"),
+        F.trim(F.col("t3.codclavecta")) == F.trim(F.col("t4.codclavecta")),
+        "inner"
+    ) \
+    .join(
+        get_h_transaccioncuentatarjetacredito_filtrada().alias("t5"),
+        F.trim(F.col("t3.codclavecta")) == F.trim(F.col("t5.codclavecta")),
+        "inner"
+    ) \
+    .select(
+        F.col("t1.codclavepartycli"),
+        F.col("t1.tiprolcli"),
+        F.col("t1.codmes"),
+        F.col("t1.codinternocomputacional"),
+        F.col("t1.codclaveunicocli")
+    ).dropDuplicates()
+
+
+
+# Resultado final VIAJES LATAM PASS
+resultado_final = base_final.alias("b1") \
+    .join(
+        get_md_desproductocampaniavdi().alias("b2"),
+        lit("VIAJ0002") == col("b2.codcampaniavdi"),
+        "left"
+    ) \
+    .select(
+        col("b1.codclavepartycli"),
+        col("b1.tiprolcli"),
+        col("b2.codproductovdi"),
+        col("b2.codcampaniavdi"),
+        (col("b1.codmes") + 1).alias("codmes"),
+        col("b1.codinternocomputacional"),
+        col("b1.codclaveunicocli"),
+        col("b2.desproductovdi"),
+        col("b2.descampaniavdi"),
+        lit("MAIL").alias("tipcanalcontactabilidadclivdi"),
+        lit(None).alias("destipcanalcontactabilidadCLIvdi"),
+        lit(None).alias("feciniciovigenciaseguro"),
+        lit(None).alias("fecfinvigenciaseguro"),
+        lit(None).alias("descomentariocampania"),
+        lit(None).alias("codpilotocontrolvdi"),
+        lit(None).alias("despilotocontrolvdi"),
+        lit(None).alias("desglosafinalidadpilotocontrol"),
+        lit(None).alias("flgclienviocomunicacion"),
+        lit(None).alias("fecrutina"),
+        lit(None).alias("fecactualizacionregistro"),
+        lit(None).alias("tipfrecuenciaregistro"),
+        lit(None).alias("fecdia")
+    )
+
+# Estadísticas antes de la inserción
+total_registros = resultado_final.count()
+clientes_unicos = resultado_final.select("codclavepartycli").dropDuplicates().count()
+print(f"Total de registros a insertar: {total_registros}")
+print(f"Total de clientes únicos: {clientes_unicos}") 
+
+# @section: LOGICA 
+
+## CAMPAÑA SOS ADROID PUSH 202508
+# 1. Filtrado de datos de propensión de compra de seguros
+def get_hm_scorepropensioncomprasegurosossalud(self) -> DataFrame:  ###acá está la variable scorepropension_df
+    max_codmes_propension = self._reader.read(
+        table="hm_scorepropensioncomprasegurosossalud",
+        schema="bcp_ddv_seg_modvinteligente_vu",
+        catalog="catalog_lhcl_prod_bcp"
+    ).select(max("codmes").alias("max_codmes")).first()
+	
+	
+	hm_scorepropensioncomprasegurosossalud_df = self._reader.read(
+        table="hm_scorepropensioncomprasegurosossalud",
+        schema="bcp_ddv_seg_modvinteligente_vu",
+        catalog="catalog_lhcl_prod_bcp"
+    ).filter(
+        col("codmes") == max_codmes_propension["max_codmes"]
+    ).select("codclavepartycli", "numscorepropensioncomprasegurosossalud")
+
+    return hm_scorepropensioncomprasegurosossalud_df
+
+
+# @section: INICIO
+# Crear ventana para cálculo de deciles  ###esto queda OK
+scorepropension_filtrado_df = (
+    get_hm_scorepropensioncomprasegurosossalud()
+    .select(
+        "codclavepartycli",
+        ntile(10).over(
+            Window.orderBy(F.desc("numscorepropensioncomprasegurosossalud"))
+        ).alias("decil")
+    )
+    .filter(F.col("decil") == 1)
+    .select("codclavepartycli")
+)
+
+# @section: LOGICA
+# 2. Filtrado de prospectos de clientes
+def get_hm_prospectoclientesegurocampaniaextensionvdi(self) -> DataFrame:  ###acá está la variable prospecto_filtrado_df
+    max_codmes_prospecto = self._reader.read(
+        table="hm_prospectoclientesegurocampaniaextensionvdi",
+        schema="bcp_ddv_vdi_campaniavdi_vu",
+        catalog="catalog_lhcl_prod_bcp"
+    ).select(max("codmes").alias("max_codmes")).first()
+	
+	
+	hm_prospectoclientesegurocampaniaextensionvdi_df = self._reader.read(
+        table="hm_prospectoclientesegurocampaniaextensionvdi",
+        schema="bcp_ddv_vdi_campaniavdi_vu",
+        catalog="catalog_lhcl_prod_bcp"
+		).filter(F.col("CODMES") == max_codmes_prospecto["max_codmes"])
+		.filter(F.col("codsubsegmento").isin("X1N", "M1N"))
+		.filter(F.col("numedadcli") >= 18)
+		.filter(F.col("numedadcli") < 60)
+		.filter(F.col("tippartyidentificacion") == 1)  # SOLO DNI
+		.select(
+			"codclavepartycli",
+			"codinternocomputacional",
+			"codmes",
+			"tiprolcli",
+			"codclaveunicocli",
+			"flgclicontactablecorreoelectronico",
+			"ctdctaahorro",
+			"flgleyproteccionusodatopersonal"
+		)
+
+    return hm_prospectoclientesegurocampaniaextensionvdi_df
+
+
+# 3. Filtrado de suscripciones a mensajes instantáneos con Android
+def get_h_suscripcionmensajeinstantaneo(self) -> DataFrame:   ###acá sale suscripcion_android_df
+    suscripcion_android_df = self._reader.read(
+        table="h_suscripcionmensajeinstantaneo",
+        schema="bcp_udv_int_vu",
+        catalog="catalog_lhcl_prod_bcp"
+    ).filter(
+        col("fecdesactivacionsuscripcionmensajeinstantaneo").isNull()
+    ).filter(
+        col("dessistemaoperativo") == "android"
+    ).select(
+        col("codclavepartycli"),
+        col("fecactualizacionsuscripcionmensajeinstantaneo")
+    )
+
+    return suscripcion_android_df
+
+
+# 4. Afiliados a banca móvil
+def get_m_afiliadobancamovil(self) -> DataFrame:   ###acá sale afiliados_banca_movil_df
+    m_afiliadobancamovil_df = self._reader.read(
+        table="m_afiliadobancamovil",
+        schema="bcp_udv_int_vu",
+        catalog="catalog_lhcl_prod_bcp"
+    ).filter(F.col("flgdesafiliacion") == "N")
+    .filter(F.col("flgregeliminadofuente") == "N")
+    .select("codclavepartycli")
+    .dropDuplicates()
+
+    return m_afiliadobancamovil_df
+
+# @section: INICIO
+# 5. Clientes con alta propensión de compra   ###esto queda OK
+clientes_alta_propension_df = (
+    scorepropension_filtrado_df.alias("s")
+    .join(
+        get_hm_prospectoclientesegurocampaniaextensionvdi().alias("p"),
+        F.col("s.codclavepartycli") == F.col("p.codclavepartycli"),
+        "inner"
+    )
+    .select(
+        "p.codinternocomputacional",
+        "s.codclavepartycli"
+    )
+)
+
+# @section: LOGICA
+def get_m_cliente(self) -> DataFrame: 
+    m_cliente_df = self._reader.read(
+        table="m_cliente",
+        schema="bcp_udv_int_vu",
+        catalog="catalog_lhcl_prod_bcp"
+    ).select("codclavepartycli","codinternocomputacional")
+
+    return m_cliente_df
+
+# @section: INICIO
+# 6. Clientes con datos completos
+clientes_completos_df = (
+    clientes_alta_propension_df.alias("c")
+    .join(
+        get_m_cliente().alias("m"),
+        F.col("c.codinternocomputacional") == F.col("m.codinternocomputacional"),
+        "inner"
+    )
+    .select(
+        "c.codinternocomputacional",
+        "m.codclavepartycli"
+    )
+)
+
+# 7. Datos de dispositivos móviles Android más recientes
+dispositivos_android_df = (
+    get_h_suscripcionmensajeinstantaneo().alias("a")
+    .join(
+        get_m_afiliadobancamovil().alias("b"),
+        F.col("a.codclavepartycli") == F.col("b.codclavepartycli"),
+        "inner"
+    )
+    .select(
+        "a.codclavepartycli",
+        row_number().over(
+            Window.partitionBy("a.codclavepartycli")
+                 .orderBy(F.desc("fecactualizacionsuscripcionmensajeinstantaneo"))
+        ).alias("row_num")
+    )
+    .filter(F.col("row_num") == 1)
+    .select("codclavepartycli")
+)
+
+# 8. Tabla final con clientes objetivo
+clientes_objetivo_df = (
+    clientes_completos_df.alias("b1")
+    .join(
+        dispositivos_android_df.alias("tf"),
+        F.col("b1.codclavepartycli") == F.col("tf.codclavepartycli"),
+        "inner"
+    )
+    .select("b1.codclavepartycli")
+    .dropDuplicates()
+)
+
+# @section: LOGICA
+# 9. Obtener datos de producto/campaña
+def get_md_desproductocampaniavdi(self) -> DataFrame:   ###aca sale: producto_campania_df
+    md_desproductocampaniavdi_df = self._reader.read(
+        table="md_desproductocampaniavdi",
+        schema="bcp_ddv_vdi_campaniavdi_vu",
+        catalog="catalog_lhcl_prod_bcp"
+    ).filter(col("codcampaniavdi") == 'SOS0003')
+	.select("codproductovdi","codcampaniavdi","desproductovdi","descampaniavdi")
+
+    return md_desproductocampaniavdi_df
+
+# @section: INICIO
+# 10. Datos para inserción
+datos_insercion_df = (
+    get_hm_prospectoclientesegurocampaniaextensionvdi().alias("t1")
+    .join(
+        broadcast(get_md_desproductocampaniavdi()).alias("t2"),
+        lit(True),  # Cross join ya que no hay condición de unión
+        "left"
+    )
+    .join(
+        broadcast(clientes_objetivo_df).alias("co"),
+        col("t1.codclavepartycli") == F.col("co.codclavepartycli"),
+        "inner"
+    )
+    .filter(col("t1.flgclicontactablecorreoelectronico") == 1)
+    .filter(col("t1.ctdctaahorro") >= 1)
+    .filter(col("t1.flgleyproteccionusodatopersonal") == 1)
+    .select(
+        col("t1.codclavepartycli"),
+        col("t1.tiprolcli"),
+        col("t2.codproductovdi"),
+        col("t2.codcampaniavdi"),
+        (col("t1.codmes") + 1).alias("codmes"),
+        col("t1.codinternocomputacional"),
+        col("t1.codclaveunicocli"),
+        col("t2.desproductovdi"),
+        col("t2.descampaniavdi"),
+        lit("PUSH").alias("tipcanalcontactabilidadclivdi"),
+        lit(None).alias("destipcanalcontactabilidadCLIvdi"),
+        lit(None).alias("feciniciovigenciaseguro"),
+        lit(None).alias("fecfinvigenciaseguro"),
+        lit(None).alias("descomentariocampania"),
+        lit(None).alias("codpilotocontrolvdi"),
+        lit(None).alias("despilotocontrolvdi"),
+        lit(None).alias("desglosafinalidadpilotocontrol"),
+        lit(None).alias("flgclienviocomunicacion"),
+        lit(None).alias("fecrutina"),
+        lit(None).alias("fecactualizacionregistro"),
+        lit(None).alias("tipfrecuenciaregistro"),
+        lit(None).alias("fecdia")
+    )
+)
+
+### UNION DE CAMPAÑAS
+union_campanias_df = resultado_final.unionAll(datos_insercion_df)
+
+hm_clientecanalcontactabilidadcampaniasegurovdi_df, hm_clientecanalcontactabilidadcampaniasegurovdi_rej_df = \
+            Utils.separar_final_de_rejectados(union_campanias_df, self.keys_list)
+
+hm_clientecanalcontactabilidadcampaniasegurovdi_df.persist()
+hm_clientecanalcontactabilidadcampaniasegurovdi_rej_df.persist()   
+# @section: ESCRITURA : SE DECLARAN LOS INPUTS QUE SE VAN A ESCRIBIR Y SUS DESTINOS         

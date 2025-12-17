@@ -1,0 +1,1 @@
+{{ 'Optimiza esta consulta sin cambiar su semántica. Devuelve SOLO un bloque:\n```sql\n' + $node["Move Binary Data (→ sql_text)"].json.data + '\n```' }}

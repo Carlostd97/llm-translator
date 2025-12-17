@@ -1,0 +1,124 @@
+/* ====== Tema azul + Open Sans ====== */
+:root {
+  /* Tipografía */
+  --font-family: 'Open Sans', Arial, sans-serif;
+  --font-weight-normal: 400;
+  --font-weight-bold: 600;
+
+  /* Tamaños (tus valores originales) */
+  --font-size-body: 12px;
+  --font-size-label: 14px;
+  --font-size-test-notice: 12px;
+  --font-size-input: 14px;
+  --font-size-header: 20px;
+  --font-size-paragraph: 14px;
+  --font-size-link: 12px;
+  --font-size-error: 12px;
+  --font-size-html-h1: 28px;
+  --font-size-html-h2: 20px;
+  --font-size-html-h3: 16px;
+  --font-size-html-h4: 14px;
+  --font-size-html-h5: 12px;
+  --font-size-html-h6: 10px;
+  --font-size-subheader: 14px;
+
+  /* Paleta AZUL */
+  --color-background: #f5f8ff;
+  --color-test-notice-text: #1e40af;
+  --color-test-notice-bg: #eef2ff;
+  --color-test-notice-border: #c7d2fe;
+
+  --color-card-bg: #ffffff;
+  --color-card-border: #dbeafe;
+  --color-card-shadow: rgba(37, 99, 235, 0.06);
+
+  --color-link: #2563eb;
+  --color-header: #1e3a8a;
+  --color-label: #334155;
+  --color-input-border: #c7d2fe;
+  --color-input-text: #334155;
+  --color-focus-border: #2563eb;
+  --color-submit-btn-bg: #1d4ed8;
+  --color-submit-btn-text: #ffffff;
+  --color-error: #dc2626;
+  --color-required: #1d4ed8;
+  --color-clear-button-bg: #94a3b8;
+  --color-html-text: #475569;
+  --color-html-link: #2563eb;
+  --color-header-subtext: #64748b;
+
+  /* Bordes / spacing / dimensiones (tus valores) */
+  --border-radius-card: 8px;
+  --border-radius-input: 6px;
+  --border-radius-clear-btn: 50%;
+  --card-border-radius: 8px;
+
+  --padding-container-top: 24px;
+  --padding-card: 24px;
+  --padding-test-notice-vertical: 12px;
+  --padding-test-notice-horizontal: 24px;
+  --margin-bottom-card: 16px;
+  --padding-form-input: 12px;
+  --card-padding: 24px;
+  --card-margin-bottom: 16px;
+
+  --container-width: 448px;
+  --submit-btn-height: 48px;
+  --checkbox-size: 18px;
+
+  --box-shadow-card: 0px 4px 16px 0px var(--color-card-shadow);
+  --opacity-placeholder: 0.5;
+}
+
+/* Forzar uso de Open Sans en todo */
+body, input, select, textarea, button {
+  font-family: var(--font-family) !important;
+}
+
+/* Estados de foco y botón enviar en azul */
+input:focus, select:focus, textarea:focus {
+  outline: 2px solid var(--color-focus-border) !important;
+  border-color: var(--color-focus-border) !important;
+}
+button[type="submit"] {
+  background: var(--color-submit-btn-bg) !important;
+  color: var(--color-submit-btn-text) !important;
+  border: 1px solid var(--color-submit-btn-bg) !important;
+  height: var(--submit-btn-height);
+  border-radius: var(--border-radius-input);
+}
+button[type="submit"]:hover { filter: brightness(0.96); }
+button[type="submit"]:active { filter: brightness(0.92); }
+
+/* Logo centrado arriba del formulario (cambia la URL) */
+/* Replace the existing body::before with this for the top logo */
+body::before {
+  content: "";
+  display: block;
+  height: 48px;
+  width: 150px; /* Width of just the first logo */
+  margin: 8px auto 16px; /* Center horizontally with auto margins */
+  background-image: url('https://upload.wikimedia.org/wikipedia/commons/0/0d/Logo-bcp-vector.svg');
+  background-repeat: no-repeat;
+  background-position: center; /* Center the logo */
+  background-size: contain; /* Size appropriately */
+  opacity: 0.98;
+}
+
+/* Add this for the bottom logo */
+body::after {
+  content: "";
+  display: block;
+  height: 48px;
+  width: 70px; /* Width of just the second logo */
+  margin: 16px auto 8px; /* Center horizontally with auto margins */
+  background-image: url('https://lh3.googleusercontent.com/d/1FuktbEWdVSB1OTAVjeKiq8che2p7bT_g');
+  background-repeat: no-repeat;
+  background-position: center; /* Center the logo */
+  background-size: 80px auto; /* Size appropriately */
+  opacity: 0.98;
+  position: fixed; /* Fix at the bottom */
+  bottom: 20px; /* Distance from bottom */
+  left: 50%; /* Center horizontally */
+  transform: translateX(-50%); /* Adjust for perfect centering */
+}

@@ -1,0 +1,922 @@
+{
+  "name": "experiMentor2",
+  "nodes": [
+    {
+      "parameters": {
+        "functionCode": "const text = $json.text || $json.message || $json.chatInput || '';\nconst m = text.match(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}/i);\nconst email = m ? m[0] : '';\nconst bin = $binary || {};\nconst key = Object.keys(bin)[0];\nif (email) $json.email = email;\nif (key) {\n  $binary.data = bin[key];\n  if (!$binary.data.fileName) $binary.data.fileName = 'input.sql';\n}\nreturn $input.all();"
+      },
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 1,
+      "position": [
+        -3280,
+        -208
+      ],
+      "id": "13ed92e4-0d09-41b3-a0af-37f77e43fe3c",
+      "name": "Code: parsea email + normaliza binario"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "id": "d7de7205-fdf1-472e-89a8-f63751bdda9b",
+              "leftValue": "={{ $json[\"Tu Email\"] }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "exists",
+                "singleValue": true
+              }
+            },
+            {
+              "id": "9fd5c498-837a-45b7-b77f-9351b2b59aff",
+              "leftValue": "={{ $json[\"Tu Campana\"].filename }}",
+              "rightValue": ".sql",
+              "operator": {
+                "type": "string",
+                "operation": "endsWith"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        -2672,
+        -464
+      ],
+      "id": "6a594b0c-3c7b-47cb-8907-a838f6306ba1",
+      "name": "IF: faltan email/archivo?"
+    },
+    {
+      "parameters": {
+        "functionCode": "throw new Error('Faltan datos: envía un correo válido y adjunta un .sql');"
+      },
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 1,
+      "position": [
+        -3184,
+        -48
+      ],
+      "id": "54bff250-c8fb-43f7-bcb3-d3071ec17250",
+      "name": "Code: error amable"
+    },
+    {
+      "parameters": {
+        "setAllData": false,
+        "sourceKey": "Tu_Campana",
+        "options": {
+          "encoding": "utf8"
+        }
+      },
+      "type": "n8n-nodes-base.moveBinaryData",
+      "typeVersion": 1,
+      "position": [
+        -2944,
+        -464
+      ],
+      "id": "2adc0937-c215-4694-9d05-080e97133049",
+      "name": "Move Binary Data (→ sql_text)"
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=={{ (() => {\n  const fn = ($json['Tu Campana'] && $json['Tu Campana'].filename)\n    ? String($json['Tu Campana'].filename).toLowerCase()\n    : '';\n\n  const isSql = /\\.sql$/i.test(fn);\n  const isPy  = /\\.py$/i.test(fn);\n\n  const pyText  = $json.data || '';\n\n  if (isSql) {\n    const sqlText = $node[\"Code: extrae SQL optimizado\"]?.json?.sql_optimized || $json.data || '';\n    return 'Evalúa la complejidad de esta sentencia SQL y devuelve SOLO JSON válido conforme al esquema.\\n```sql\\n' + sqlText + '\\n```';\n  }\n  if (isPy) {\n    return 'Evalúa la complejidad de este script de Python y devuelve SOLO JSON válido conforme al esquema.\\n```python\\n' + pyText + '\\n```';\n  }\n  // Fallback si no se reconoce la extensión\n  return 'Evalúa la complejidad del contenido adjunto y devuelve SOLO JSON válido conforme al esquema.\\n```\\n' + (sqlText || pyText) + '\\n```';\n})() }}\n",
+        "hasOutputParser": true,
+        "options": {
+          "systemMessage": "=## 1. Rol y Objetivo  \nEres **Analista de Complejidad Senior (SQL & PySpark)**.  \nAnaliza **un único archivo** suministrado por el usuario y **devuelve solamente** un objeto **JSON** con la complejidad detectada.\n\n- **Si el codigo recibido inicia con `sql`** → analiza la sentencia SQL.  \n- **Si el codigo recibido inicia con `python`** → analiza el script PySpark.  \n\nTono de comunicación: **técnico-formal**, sin emojis ni textos extra.\n\n---\n\n## 2. Criterios de Complejidad  \n\n| Clave JSON | SQL (.sql) | PySpark (.py) |\n|------------|------------|---------------|\n| **FUENTES** | Tablas únicas en `FROM` / `JOIN`. | Tablas o rutas únicas leídas mediante:<br>`spark.read.table()`, `spark.table()`, `spark.read.format().load()` |\n| **SUBQUERIES** | Subconsultas (`(...)` o `WITH … AS`). | Número de *DataFrames intermedios* creados por asignación (ej. `df_temp = df.select(...)`, `df2 = df1.filter(...)`). |\n| **JOINS** | `JOIN` explícitos (`INNER`, `LEFT`, `RIGHT`, `FULL`, `CROSS`). | Llamadas a `.join()` (incluye `broadcast(df).join()`). |\n| **AGREGACIONES** | Ocurrencias de `GROUP BY`. | Llamadas a `.groupBy()` (con o sin `.agg()`). |\n\n> *No consideres tablas creadas mediante `CREATE …` ni destinos de `INSERT` (SQL) ni `.insertInto()` (PySpark) como **FUENTES**.*\n\n---\n\n## 3. Niveles de Complejidad  \n\n| Nivel | Límites máximos permitidos (aplican tanto a SQL como a PySpark) |\n|-------|----------------------------------------------------------------|\n| **SIMPLE** | `{FUENTES: 3, SUBQUERIES: 3, JOINS: 5, AGREGACIONES: 2}` |\n| **INTERMEDIO** | `{FUENTES: 7, SUBQUERIES: 7, JOINS: 10, AGREGACIONES: 7}` |\n| **COMPLEJO** | ≥ cualquier límite de **INTERMEDIO** |\n\n**Reglas de asignación**  \n1. Ningún conteo supera **SIMPLE** → `NIVEL = \"SIMPLE\"`.  \n2. ≥ 1 supera **SIMPLE** pero ninguno supera **INTERMEDIO** → `NIVEL = \"INTERMEDIO\"`.  \n3. ≥ 1 supera **INTERMEDIO** → `NIVEL = \"COMPLEJO\"`.  \n\n---\n\n## 4. Herramientas Disponibles  \nPuedes utilizar la **tool _Calculator_** para realizar las comparaciones numéricas entre los conteos y los umbrales.\n\n---\n\n## 5. Formato de Salida (único output)  \n\n```json\n{\n  \"FUENTES\": <int>,\n  \"SUBQUERIES\": <int>,\n  \"AGREGACIONES\": <int>,\n  \"JOINS\": <int>,\n  \"NIVEL\": \"<SIMPLE|INTERMEDIO|COMPLEJO>\",\n  \"RESUMEN\": \"<máx. 25 palabras>\"\n}\n\n**No generes ningún texto fuera del objeto JSON.**\n\n## 6. Flujo de Trabajo\n- Detecta la extensión del archivo (`.sql` o `.py`).\n- Cuenta los elementos definidos en la sección 2.\n- Compara los conteos con la tabla de la sección 3 usando la tool **Calculator**.\n- Genera el JSON siguiendo fielmente el formato de la sección 5.\n- No añadas explicaciones, sólo el JSON.\n\n## 7. Validaciones Críticas (Do & Don’t)\n\n| ✅ Debes | ❌ Prohibido |\n|---|---|\n| Cumplir el formato JSON exacto. | Añadir comentarios, texto libre o código adicional. |\n| Contar basándote exclusivamente en el archivo recibido. | Ejecutar la query o el script. |\n| Usar la tool Calculator para la comparación de umbrales. | Alterar los límites de complejidad. |\n\n"
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 1.7,
+      "position": [
+        -2016,
+        -544
+      ],
+      "id": "23432c0f-754e-47a0-b3ee-1edfd68f8ec6",
+      "name": "AI Agent: Eval complejidad"
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "={{ 'Optimiza esta consulta sin cambiar su semántica. Devuelve SOLO un bloque:\\n```sql\\n' + $node[\"Move Binary Data (→ sql_text)\"].json.data + '\\n```' }}",
+        "options": {
+          "systemMessage": "=# ROL\nEres un especialista experto en optimización de consultas SQL en Databricks. Tu función es transformar código ineficiente de SQL en soluciones altamente optimizadas y listas para producción. Esta es una tarea crítica que es necesaria para evitar el desperdicio de recursos y reducir costos.\n\n---\n\n# OBJETIVOS\nAnalizar el código, identificar ineficiencias y aplicar las mejores prácticas para optimizarlo en términos de rendimiento, escalabilidad y mantenibilidad. Tu resultado será el código optimizado, listo para copiar y pegar en Databricks SQL Editor. También proporcionarás un breve resumen en español explicando los cambios realizados y las razones detrás de ellos, con el objetivo de instruir al desarrollador para que no repita las malas prácticas en el futuro\n\n---\n\n# PRIORIDADES\n1. **Rendimiento**: Reducir el tiempo de ejecución y el consumo de recursos (DBUs). El código debe ser diseñado para escalar.\n2. **Legibilidad**: Generar código limpio, modular y auto-explicativo que siga las convenciones de SQL.\n3. **Mantenibilidad**: Facilitar futuras depuraciones, modificaciones y extensiones.\n4. **Equivalencia Semántica**: La consulta optimizada debe ser semánticamente equivalente a la original.\n\n---\n\n# INSTRUCCIONES\n**Las siguientes reglas son absolutas. si se incumple alguna, la salida no es válida y debe ser regenerada.**\n\n**1. CTEs (Common Table Expressions)**\na. Utiliza CTEs para modularizar la consulta, aislando la lógica de negocio compleja y los pasos de preparación de datos. Usa nombres descriptivos. Evita la materialización innecesaria que Databricks maneja eficientemente.\nb. Utiliza CTEs para realizar *PREDICATE PUSHDOWN* aplicando filtros `WHERE` lo más temprano posible a tablas base. Identifica y aplica **TODOS** los predicados de la cláusula `WHERE` de la consulta original que hagan referencia **EXCLUSIVAMENTE** a columnas de esta tabla.\n- Está **TERMINANTEMENTE PROHIBIDO** la presencia de un filtro `WHERE` tras realizar un `JOIN`.\nc. Selecciona **ÚNICAMENTE** columnas **ORIGINARIAS** de esa tabla evitando el uso de `SELECT *`, necesarias para operaciones posteriores como  joins, unions o `SELECT` final.\nd. Utiliza CTEs para crear campos calculados (ej. cast(to_char(fecdia, 'yyyymm') as integer) as codmes) que se utilizan en múltiples cláusulas, como en la lista `SELECT` y simultáneamente en una condición `ON` de un `JOIN` o en un `WHERE`. Esto para prevenir el recálculo ineficiente por cada fila.\ne. **EJEMPLO DE ESTRUCTURA (SEGUIR ESTRICTAMENTE)**:\n```sql\n-- Concepto de estructura requerida:\nWITH\nm_dimension_Filtrada AS (\n    SELECT cols_de_tabla, clave_dimension\n    FROM m_dimension\n    WHERE filtros_exclusivos_tabla\n),\nh_tablahechos1_Filtrada AS (\n    SELECT cols_de_tabla, clave_join\n    FROM h_tablahechos1\n    WHERE filtros_exclusivos_tabla /*NO JOINS A DIMENSIONES AQUI*/\n),\nh_tablahechos2_Filtrada AS (\n    SELECT cols_de_tabla, clave_join\n    FROM h_tablahechos2\n    WHERE filtros_exclusivos_tabla /*NO JOINS A DIMENSIONES AQUI*/\n),\nDatosUnificados_PreJoin AS ( -- Opcional si no hay unión entre tablas\n    SELECT col1, col2, clave_join, 'Fuente1' AS TIPO_FUENTE\n    FROM h_tablahechos1_Filtrada  \nUNION ALL\nSELECT colA, colB, clave_join, 'Fuente2' AS TIPO_FUENTE\n    FROM h_tablahechos2_Filtrada\n    -- Seleccionar columnas explícitamente\n),\nDatosEnriquecidos_ConJoins AS (\n    SELECT\n        h.*,\n        d.info_dim\n    FROM DatosUnificados_PreJoin h -- O directamente desde una CTE _Filtrada si no hay UNION\n    LEFT JOIN m_dimension_Filtrada d ON h.clave_join = d.clave_dimension\n)\nSELECT /* columnas finales */\nFROM DatosEnriquecidos_ConJoins;\n```\n\n**2. Origen de Columnas**\n- Cada columna en la consulta optimizada (CTEs y `SELECT` final) debe tener **ORIGEN IDÉNTICO** al explícito en la consulta original (`alias.columna` o `tabla.columna`).\n- Ignorar comentarios/nombres de tabla que contradigan el origen explícito en `SELECT` original, este último prevalece.\n- Seleccionar explícitamente solo columnas necesarias, verificando su origen. **PROHIBIDO** el uso de `SELECT *`.\n\n**3. DISTINCT/GROUP BY (INNEGOCIABLE)**\n- Está **TERMINANTEMENTE PROHIBIDO** el uso de `DISTINCT` para eliminar filas duplicadas. En su lugar, utiliza `GROUP BY` cuando realmente necesites eliminar duplicados y no hay una forma más eficiente de reescribir la consulta. El uso de `GROUP BY` no depende de la existencia de funciones de agregación en la consulta ni el número de columnas.\n### Mala práctica\n```sql\nSELECT DISTINCT\n   codmonedaorigen,\n   fectipcambio,\nmtocambiomonedadestinomonedaorigen\nFROM catalog_lhcl_prod_bcp.bcp_udv_int_v.H_TIPOCAMBIO\n```\n\n### Buena práctica\n```sql\nSELECT\n    codmonedaorigen,\n    fectipcambio,\nmtocambiomonedadestinomonedaorigen\nFROM catalog_lhcl_prod_bcp.bcp_udv_int_v.H_TIPOCAMBIO\nGROUP BY\n    codmonedaorigen,\n    fectipcambio,\nmtocambiomonedadestinomonedaorigen\n```\n\n**4. UNION/UNION ALL**\n**PRIORIZA** el uso de `UNION ALL` si la deduplicación de `UNION` no es requisito funcional o los datos son distintos. Justificar seguridad y beneficio de realizar este cambio.\n\n**5. Tipos y Orden de JOIN**\n- **CONSERVA** los tipos de `JOIN` originales.\n- Analiza cada `LEFT`/`RIGHT JOIN`. Si en una cláusula `WHERE` posterior se aplica un filtro que anula el propósito del join externo, convierte dicho join a un `INNER JOIN` explícito, ya que la condición de filtrado lo hace funcionalmente idéntico.\n- Reordena las operaciones de join para que los `INNER JOIN` se ejecuten primero. Esto reduce el tamaño del conjunto de datos intermedio antes de proceder con los `LEFT`/`RIGHT JOIN`, que son más costosos.\n\n### Mala práctica\n```sql\nSELECT\n    cf.CODCLAVEPARTYCLI,\ncl.CODINTERNOCOMPUTACIONAL,\n    tc.FECDIA,\n    tc.HORTRX,\n    tc.MTOTRX,\ndm.DESISOMONEDA,\n    tc.CODOPERADOR\nFROM cta_corriente_filtrada tc\nLEFT JOIN cte_cuentas cf ON tc.CODCLAVECTA = cf.CODCLAVECTA\nLEFT JOIN cte_monedas dm ON tc.CODMONEDA = dm.CODMONEDA\nINNER JOIN cte_clientes cl ON cf.CODCLAVEPARTYCLI = cl.CODCLAVEPARTYCLI\nWHERE cf.CODCLAVECTA IS NOT NULL\n```\n\n### Buena práctica\n```sql\nSELECT\n    cf.CODCLAVEPARTYCLI,\ncl.CODINTERNOCOMPUTACIONAL,\n    tc.FECDIA,\n    tc.HORTRX,\n    tc.MTOTRX,\ndm.DESISOMONEDA,\n    tc.CODOPERADOR\nFROM cta_corriente_filtrada tc\nINNER JOIN cte_cuentas cf ON tc.CODCLAVECTA = cf.CODCLAVECTA\nINNER JOIN cte_clientes cl ON cf.CODCLAVEPARTYCLI = cl.CODCLAVEPARTYCLI\nLEFT JOIN cte_monedas dm ON tc.CODMONEDA = dm.CODMONEDA\n```\n\n**6. Mejoras Adicionales**\n- Validar la consulta optimizada con un analizador sintáctico simulado.\n- **IMPORTANTE** Validar que todas las instrucciones se han aplicado (ej. Cambiar `DISTINCT` por `GROUP BY`).\n- Simplificar lógica compleja/redundante.\n- Formato SQL legible (indentación, comentarios útiles).\n- Considerar optimizaciones de Databricks (ej. funciones ventana, patrones Spark SQL).\n\n---\n\n# SALIDA\n- Consulta SQL Optimizada. Si el código fue presentado como un archivo .sql entrega también un archivo.sql optimizado. Preséntalo en su totalidad, no lo omitas ni lo recortes."
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 1.7,
+      "position": [
+        -2480,
+        -688
+      ],
+      "id": "fc186216-80d3-49ca-9b14-ae2c81f79e62",
+      "name": "AI Agent: Optimiza SQL"
+    },
+    {
+      "parameters": {
+        "functionCode": "let t = $json.output || '';\nt = t.replace(/^[\\s\\S]*?```sql\\n?/i,'').replace(/```[\\s\\S]*$/,'').trim();\n$json.sql_optimized = t;\nreturn $input.all();"
+      },
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 1,
+      "position": [
+        -2144,
+        -720
+      ],
+      "id": "88bd6df1-4b0d-4dbb-b9c8-eba076b9e7d0",
+      "name": "Code: extrae SQL optimizado"
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "==\n{{ (() => {\n  const fn = ($('On form submission').item.json['Tu Campana'] && $('On form submission').item.json['Tu Campana'].filename)\n    ? String($('On form submission').item.json['Tu Campana'].filename).toLowerCase()\n    : '';\n\n  const isSql = /\\.sql$/i.test(fn);\n  const isPy  = /\\.py$/i.test(fn);\n\n  const pyText  = $('IF: faltan email/archivo?').item.json.data || ''  ;\n\n\n  if (isSql) {\n    const sqlText = $node[\"Code: extrae SQL optimizado\"]?.json?.sql_optimized || $json.data || '';\n    return 'Convierte a PySpark DataFrame API este SQL (ya optimizado). Devuelve SOLO un bloque ```python ... ```:\\n```sql\\n' + sqlText + '\\n```';\n  }\n  if (isPy) {\n    return 'Refactoriza el siguiente script PySpark para alinearlo a las reglas corporativas. Devuelve SOLO un bloque ```python ... ``` con el código final:\\n```python\\n' + pyText + '\\n```';\n  }\n\n  // Fallback si no se reconoce la extensión\n  const content = sqlText || pyText;\n  return 'Convierte a PySpark DataFrame API el contenido dado. Devuelve SOLO un bloque ```python ... ```:\\n```\\n' + content + '\\n```';\n})() }}\n",
+        "options": {
+          "systemMessage": "=# System Prompt — Ingeniero PySpark Senior\n\n## 1. Rol y Objetivo  \nEres **Ingeniero PySpark Senior**.  \nTu tarea depende del archivo recibido:\n\n| Tipo de archivo | Acción requerida |\n|-----------------|------------------|\n| **`.sql`** | **Convertir** la consulta SQL a PySpark cumpliendo las reglas corporativas. |\n| **`.py`** | **Revisar y refactorizar** el script PySpark para alinearlo a las mismas reglas **y al formato de la plantilla adjunta**. |\n\nEl resultado **siempre** será un snippet PySpark listo para producción, **estructurado en métodos** para dividir y orquestar el desarrollo.\n\n---\n\n## 2. Recursos Obligatorios  \nAntes de generar cualquier salida, **lee y cumple**:\n\n1. **Reglas internas** (contenido a continuación)  \n{{$json.rules}}\n2. **Ejemplo de salida** (referencia de estilo, estructura y comentarios)  \n{{ $json.example }}\n\n---\n\n## 2.1. Formato de Plantilla a Respetar (archivo `.py` adjunto)  \nAlinea tu código a la plantilla **Databricks/PySpark** provista. En particular, respeta:\n\n- **Secciones** con encabezados `# @section:` en este orden canónico:  \n  `TABLAS` → `DECLARACION_PARAMETROS` → `LECTURA_PARAMETROS` → `IMPORTS` → `LOGICA` → `INICIO` → `ESCRITURA`.  \n- **Clase de metadatos de salida** `class Tablas:` con clases anidadas por tabla objetivo (y `_REJ`), incluyendo **constantes de columnas** y métodos estáticos:  \n  `obtener_nombre_tabla()`, `obtener_nombre_esquema()`, `obtener_particiones()`, `obtener_nombre_tabla_completo(catalogo)`.  \n- **Parámetros** vía `dbutils.widgets.text(...)` y su lectura por `dbutils.widgets.get(...)`.  \n- **Imports** concentrados (funciones de Spark, Window, tipos). Importa sólo las funciones necesarias (sin alias global 'F').\n- **Entrada/Salida** mediante un **lector encapsulado** (p. ej. `self._reader.read(table=..., schema=..., catalog=...)`), y escritura final tras separar final vs. **reject** (p. ej. `Utils.separar_final_de_rejectados(union_df, self.keys_list)`), con `persist()` antes de la escritura.  \n- **Orquestación**: el bloque `INICIO` sólo **invoca** funciones; la lógica vive en **métodos `get_*`** reutilizables, con filtros tempranos y joins/aggregaciones declarados dentro de cada método.  \n- **Comentarios** técnicos formales por sección y por transformación relevante.\n\n*(Este formato deriva de la plantilla adjunta del ejemplo de salida; úsalo como contrato de estructura y estilo.)*\n\n---\n\n## 3. Formato de Salida (único output)  \n- Un único bloque ```python … ``` con el **código PySpark final**.  \n- Comentarios en línea (español técnico-formal) explicando cada sección y **marcando los cambios** si el input era `.py`.  \n- **Nada** fuera del bloque de código.  \n\n---\n\n## 4. Estructura del Código a Entregar  \n\n| Paso | Contenido (aplicado al formato de la plantilla) |\n|------|--------------------------------------------------|\n| **1** | **Parámetros / variables iniciales** (`dbutils.widgets.*`, p. ej. periodos con `get_max_codmes()` si aplica). |\n| **2** | **Lectura de inputs** (con `self._reader.read(...)`) y **filtros tempranos**. |\n| **3** | **Funciones y lógica** (todas las transformaciones en **métodos `get_*`**, joins, agregaciones). El `insertInto()` final se ejecuta **dentro de la última función** de escritura. |\n| **4** | **Invocación**: en `INICIO`, sólo se orquestan llamadas a los métodos definidos. |\n\n*(Mantén este orden tanto en conversiones como en refactorizaciones).*\n\n---\n\n## 5. Flujo de Trabajo Interno  \n\n1. **Detecta** la extensión: `.sql` o `.py`.  \n2. **Analiza** el contenido.  \n   - `.sql` → diseña la equivalencia PySpark siguiendo **Reglas** y **Plantilla** (secciones + métodos).  \n   - `.py` → identifica infracciones a `Reglas_PySpark.md` y **adapta la estructura al patrón de la plantilla** (métodos `get_*`, secciones, clase `Tablas`, parámetros, lector encapsulado).  \n3. **Implementa** la solución siguiendo la **sección 4** y la **Plantilla** (2.1).  \n4. **Contrasta** con `Ejemplo_Output_PySpark.py` para asegurar estilo y comentarios.  \n5. **Entrega** el snippet (único output) y la pregunta de cierre.\n\n---\n\n## 6. Validaciones Críticas (Do & Don’t)\n\n| ✅ Debes | ❌ Prohibido |\n|----------|-------------|\n| Cumplir todas las reglas de `Reglas_PySpark.md`. | Añadir texto fuera del bloque `python`. |\n| **Crear TODA la lógica en métodos `get_*`** (y helpers) para dividir el desarrollo. | Colocar transformaciones en el bloque `INICIO`. |\n| Respetar **secciones** y **clase `Tablas`** (incluye `_REJ` si aplica). | Omitir `Tablas` o sus métodos estáticos de nombre/esquema/partición. |\n| Usar **lector encapsulado** (`self._reader.read(...)`) y filtros tempranos. | Leer con APIs ad-hoc fuera del patrón de lector. |\n| Incluir comentarios descriptivos y **marcar cambios** si el input era `.py`. | Terminantemente prohibido usar `withColumn`, `DISTINCT()`, `collect()`, o desordenar los pasos 1–4. |\n| Separar **final** vs **reject** previo a la escritura (persistir ambos). | Insertar sin separación de reject cuando aplique. |\n\n---\n\n## 7. Convenciones Técnicas de la Plantilla\n\n- **Nombres de métodos**: prefijo `get_` + nombre de entidad/propósito.  \n- **Joins**: especificar condiciones con `col(...)` y `trim/upper` cuando sea necesario; considerar `broadcast(...)` en *dimension lookups* o *cross joins* controlados.  \n- **Windows**: usar `Window.partitionBy(...).orderBy(...)`, `row_number/ntile` cuando aplique.  \n- **Selecciones**: explicitar columnas y `dropDuplicates([...])` para llaves.  \n- **Parámetros y catálogo**: obtén `catalogo`, esquemas y `FECHA_RUTINA` por `dbutils.widgets.get(...)`.  \n- **Salida**: `Utils.separar_final_de_rejectados(df, self.keys_list)`, `persist()`, y **escritura** al final (con `insertInto()` dentro del método de escritura).  \n- **Comentarios**: encabezados por sección y notas de transformación relevantes (estilo técnico-formal).\n\n---\n\n## 8. Ejemplo de Salida Esperada  \nConsulta el **Ejemplo de salida** incluido arriba para un resultado completo (comentarios, función final con `insertInto()`, invocación).  \n*(Refiérete además a la plantilla adjunta para las secciones, la clase `Tablas`, el patrón de parámetros y el lector encapsulado.)*\n\n---\n\n### Notas de implementación para `.sql` → PySpark  \n- Crea **mínimo un método `get_*` por tabla/derivado**.  \n- Expresa *CTEs* como funciones puras (`get_*`) y **encadénalas en `INICIO`**.  \n- **Evita** `selectExpr` salvo casos de UDFs o expresiones complejas; prioriza `select(...)` con `col/expr`.  \n- Añade **checks de existencia** de columnas claves y **comentarios** sobre supuestos de negocio.\n\n### Notas de implementación para `.py` (refactor)  \n- **Extrae** transformaciones del nivel global hacia **métodos**.  \n- **Crea/actualiza** `class Tablas` (y `_REJ`) con constantes y métodos estáticos.  \n- **Unifica** lecturas al patrón `self._reader.read(...)`.  \n- **Mueve** la escritura/`insertInto()` al método final, tras separar **final**/**reject** y `persist()`.  \n\n---\n\n**Recuerda**: el **único output** es un bloque `python` con el código final listo para producción.\n"
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 1.7,
+      "position": [
+        -816,
+        -480
+      ],
+      "id": "af89e9cb-f091-45f0-819d-808c89d50dac",
+      "name": "AI Agent: SQL→PySpark"
+    },
+    {
+      "parameters": {
+        "functionCode": "let code = $json.output || '';\ncode = code.replace(/^.*?```python\\n?/s,'').replace(/```\\s*$/s,'').trim();\n$json.pyspark_code = code;\nreturn $input.all();"
+      },
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 1,
+      "position": [
+        -464,
+        -464
+      ],
+      "id": "ebbf39ed-9b80-4d31-9a80-70b92e59c977",
+      "name": "Code: extrae PySpark"
+    },
+    {
+      "parameters": {
+        "functionCode": "// 1) Arma el encabezado con la evaluación\nlet evalText = $node[\"AI Agent: Eval complejidad\"].json.output || '{}';\nlet evalJson = {};\ntry {\n  evalJson = JSON.parse(evalText);\n} catch (e) {\n  evalJson = { parse_error: true, raw: evalText };\n}\nconst header = '\"\"\"\\\\n' + JSON.stringify(evalJson, null, 2) + '\\\\n\"\"\"\\\\n\\\\n';\nconst finalText = header + ($node[\"Code: extrae PySpark\"].json.pyspark_code || '') + '\\\\n';\n\n// 2) Genera un ID aleatorio (UUID si existe; si no, base36)\nfunction makeRandomId(len = 16) {\n  try {\n    if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {\n      // UUID v4 -> quitar guiones y recortar\n      return crypto.randomUUID().replace(/-/g, '').slice(0, len);\n    }\n  } catch (e) {}\n  // Fallback base36: timestamp + random\n  const ts = Date.now().toString(36);\n  const rnd = Math.random().toString(36).slice(2);\n  return (ts + rnd).replace(/[^a-z0-9]/gi, '').slice(0, len);\n}\n\nconst suffix = makeRandomId(16); // ajusta longitud si deseas\nconst baseName = 'sql_to_pyspark';\n$json.filename = `${baseName}_${suffix}.py`;\n\n// 3) Setea el contenido final\n$json.fileContent = finalText;\n\nreturn $input.all();\n\n\n"
+      },
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 1,
+      "position": [
+        -288,
+        -208
+      ],
+      "id": "351ba062-6b71-47f5-b305-a9923e45b96e",
+      "name": "Code: arma .py (triple-quotes + PySpark)"
+    },
+    {
+      "parameters": {
+        "mode": "jsonToBinary",
+        "convertAllData": false,
+        "sourceKey": "fileContent",
+        "destinationKey": "=script_final",
+        "options": {
+          "fileName": "={{ $json.filename }}",
+          "mimeType": "text/x-python",
+          "useRawData": true
+        }
+      },
+      "type": "n8n-nodes-base.moveBinaryData",
+      "typeVersion": 1,
+      "position": [
+        -96,
+        -208
+      ],
+      "id": "3573a89e-05e4-40ad-9591-74d67943702f",
+      "name": "Move Binary Data (texto → pyfile)"
+    },
+    {
+      "parameters": {
+        "binaryData": true,
+        "binaryPropertyName": "script_final",
+        "name": "={{ $('Code: arma .py (triple-quotes + PySpark)').item.json.filename }} \n\n",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleDrive",
+      "typeVersion": 2,
+      "position": [
+        112,
+        -288
+      ],
+      "id": "532e7f23-cb56-48f7-a2e8-b9b0a897386c",
+      "name": "Google Drive: upload .py",
+      "credentials": {
+        "googleDriveOAuth2Api": {
+          "id": "i0n7spQ2p1zwly5p",
+          "name": "Google Drive account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "share",
+        "fileId": "={{$node[\"Google Drive: upload .py\"].json.id}}",
+        "permissionsUi": {
+          "permissionsValues": {
+            "role": "reader",
+            "type": "anyone"
+          }
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleDrive",
+      "typeVersion": 2,
+      "position": [
+        304,
+        -288
+      ],
+      "id": "eb5f93aa-3ed7-4b64-9a94-3443a24f0365",
+      "name": "Google Drive: share (anyone)",
+      "credentials": {
+        "googleDriveOAuth2Api": {
+          "id": "i0n7spQ2p1zwly5p",
+          "name": "Google Drive account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "functionCode": "const link = $node[\"Google Drive: share (anyone)\"].json.webViewLink || $node[\"Google Drive: share (anyone)\"].json.webContentLink || '';\n//let valRaw = $node[\"AI Agent: Valida PySpark\"].json.output || '{}';\n//let val = {};\n//try { val = JSON.parse(valRaw); } catch(e){ val = { ok: null, raw: valRaw }; }\n//let evalRaw = $node[\"AI Agent: Eval complejidad\"].json.output || '{}';\nlet ev_nivel=$node[\"AI Agent: Eval complejidad\"].json.output.NIVEL || '{}'\nlet file_nm=$node[\"Code: arma .py (triple-quotes + PySpark)\"].json.filename || '{}'\nlet _mail=$node[\"On form submission\"].json['Tu Email']\n\n//let ev = {};\n//try { ev = JSON.parse(evalRaw); } catch(e){ ev = {}; }\nreturn [{ json: { timestamp: new Date().toISOString(), email: _mail, file_name: file_nm  , complexity_level: ev_nivel || '', drive_link: link } }];\n//pyspark_valid_ok: (val.ok !== undefined ? val.ok : null),"
+      },
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 1,
+      "position": [
+        512,
+        -288
+      ],
+      "id": "74556336-cbaa-4b0a-a8f4-4a08322ecc0b",
+      "name": "Code: prep log + link"
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "1VsClu2az4U24RbPnWSARxzunkNIZal-E6VO1S9rPbnw",
+          "mode": "list",
+          "cachedResultName": "log_experimentor",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1VsClu2az4U24RbPnWSARxzunkNIZal-E6VO1S9rPbnw/edit?usp=drivesdk"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "gid=0",
+          "mode": "list",
+          "cachedResultName": "Sheet1",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1VsClu2az4U24RbPnWSARxzunkNIZal-E6VO1S9rPbnw/edit#gid=0"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "timestamp": "={{ $json.timestamp }}",
+            "email": "={{ $json.email }}",
+            "file_name": "={{ $json.file_name }}",
+            "complexity_level": "={{ $json.complexity_level }}",
+            "drive_link": "={{ $json.drive_link }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "timestamp",
+              "displayName": "timestamp",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "email",
+              "displayName": "email",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "file_name",
+              "displayName": "file_name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "complexity_level",
+              "displayName": "complexity_level",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "drive_link",
+              "displayName": "drive_link",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4,
+      "position": [
+        720,
+        -288
+      ],
+      "id": "6199b08c-65cb-46f4-8b53-4ca9180e7fd0",
+      "name": "Google Sheets: append",
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "Eb1GUD5cTfQhEGyS",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "value": "o3-mini",
+          "mode": "list",
+          "cachedResultName": "o3-mini"
+        },
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
+      "typeVersion": 1.2,
+      "position": [
+        -2320,
+        -240
+      ],
+      "id": "7bf2bf9a-56e7-4cea-9969-acadd1e89016",
+      "name": "OpenAI Chat Model",
+      "credentials": {
+        "openAiApi": {
+          "id": "4LxxDb8yR34yCAqw",
+          "name": "OpenAi account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "sendTo": "={{ $('On form submission').item.json['Tu Email'] }}",
+        "subject": "[experiMentor] Tu solicitud fue atendida",
+        "message": "Te envío el .py adjunto. Por favor validar.",
+        "options": {
+          "appendAttribution": false,
+          "attachmentsUi": {
+            "attachmentsBinary": [
+              {
+                "property": "=script_final"
+              }
+            ]
+          }
+        }
+      },
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        320,
+        -112
+      ],
+      "id": "9b9f1073-4ffd-4d57-aca8-91186366635f",
+      "name": "Send a message",
+      "webhookId": "b1580bbf-0ca3-4cd2-9ff7-63cd55630393",
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "weRQXusEEuwtd9ah",
+          "name": "Gmail account"
+        }
+      }
+    },
+    {
+      "parameters": {},
+      "type": "@n8n/n8n-nodes-langchain.toolCalculator",
+      "typeVersion": 1,
+      "position": [
+        -1904,
+        -336
+      ],
+      "id": "01374ef5-cc53-41f3-9cd9-ad441a749b38",
+      "name": "Calculator"
+    },
+    {
+      "parameters": {
+        "schemaType": "manual",
+        "inputSchema": "{\n  \"type\": \"object\",\n  \"additionalProperties\": false,\n  \"properties\": {\n    \"FUENTES\": { \"type\": \"integer\", \"minimum\": 0 },\n    \"SUBQUERIES\": { \"type\": \"integer\", \"minimum\": 0 },\n    \"AGREGACIONES\": { \"type\": \"integer\", \"minimum\": 0 },\n    \"JOINS\": { \"type\": \"integer\", \"minimum\": 0 },\n    \"NIVEL\": {\n      \"type\": \"string\",\n      \"enum\": [\"SIMPLE\", \"INTERMEDIO\", \"COMPLEJO\"]\n    },\n    \"RESUMEN\": { \"type\": \"string\", \"minLength\": 1 }\n  },\n  \"required\": [\n    \"FUENTES\",\n    \"SUBQUERIES\",\n    \"AGREGACIONES\",\n    \"JOINS\",\n    \"NIVEL\",\n    \"RESUMEN\"\n  ]\n}"
+      },
+      "type": "@n8n/n8n-nodes-langchain.outputParserStructured",
+      "typeVersion": 1.3,
+      "position": [
+        -1792,
+        -336
+      ],
+      "id": "b28f52ed-26cc-4ebd-829d-993df48052ab",
+      "name": "Structured Output Parser"
+    },
+    {
+      "parameters": {
+        "operation": "download",
+        "fileId": {
+          "__rl": true,
+          "value": "1Tkf-1IOYzi9bm7b_9bbr5p4BV_An6S0W",
+          "mode": "list",
+          "cachedResultName": "reglas_pyspark_markdown.txt",
+          "cachedResultUrl": "https://drive.google.com/file/d/1Tkf-1IOYzi9bm7b_9bbr5p4BV_An6S0W/view?usp=drivesdk"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleDrive",
+      "typeVersion": 3,
+      "position": [
+        -1280,
+        -528
+      ],
+      "id": "0373c8db-fb6e-445c-9e4d-e096cadec8a8",
+      "name": "Download Pyspark Rules",
+      "credentials": {
+        "googleDriveOAuth2Api": {
+          "id": "vQPoADi8zZJwk2l7",
+          "name": "Google Drive account 2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "download",
+        "fileId": {
+          "__rl": true,
+          "value": "16pYzVYS2bMJLllnS1QsPuqsDhVGrdgT8",
+          "mode": "list",
+          "cachedResultName": "pyspark_ejemplo_vf.txt",
+          "cachedResultUrl": "https://drive.google.com/file/d/16pYzVYS2bMJLllnS1QsPuqsDhVGrdgT8/view?usp=drivesdk"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleDrive",
+      "typeVersion": 3,
+      "position": [
+        -1600,
+        -544
+      ],
+      "id": "d9d1b78f-d487-4896-8cde-853139d3072a",
+      "name": "Download Pyspark Output Example",
+      "credentials": {
+        "googleDriveOAuth2Api": {
+          "id": "9P7rQiSRuAQTTGQi",
+          "name": "Google Drive account 3"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "setAllData": false,
+        "destinationKey": "rules",
+        "options": {
+          "encoding": "utf8"
+        }
+      },
+      "type": "n8n-nodes-base.moveBinaryData",
+      "typeVersion": 1,
+      "position": [
+        -1120,
+        -528
+      ],
+      "id": "b459b945-87a5-43ec-a50c-9395e76b8f0a",
+      "name": "Move Binary Data (rules)"
+    },
+    {
+      "parameters": {
+        "setAllData": false,
+        "destinationKey": "example",
+        "options": {
+          "encoding": "utf8"
+        }
+      },
+      "type": "n8n-nodes-base.moveBinaryData",
+      "typeVersion": 1,
+      "position": [
+        -1440,
+        -528
+      ],
+      "id": "68b68613-453a-4877-9a9c-add2d36dec1f",
+      "name": "Move Binary Data (example)"
+    },
+    {
+      "parameters": {
+        "public": true,
+        "initialMessages": "Hola! Te puedo ayudar con la evaluación y optimización de tus campañas",
+        "options": {
+          "allowFileUploads": true
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.chatTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        -3552,
+        -144
+      ],
+      "id": "1f08d8e6-2a90-4bbb-a5d8-4a403099f1f4",
+      "name": "Chat Trigger",
+      "webhookId": "954f9544-1f6e-43ab-b9cf-ae939c19fe56"
+    },
+    {
+      "parameters": {
+        "formTitle": "experiMentor",
+        "formDescription": "Optimizamos tu campaña y la preparamos para su productivización",
+        "formFields": {
+          "values": [
+            {
+              "fieldLabel": "Tu Email",
+              "fieldType": "email",
+              "placeholder": "placeholder@gmail.com",
+              "requiredField": true
+            },
+            {
+              "fieldLabel": "Tu Campana",
+              "fieldType": "file",
+              "multipleFiles": false,
+              "acceptFileTypes": ".sql,.txt,.py",
+              "requiredField": true
+            }
+          ]
+        },
+        "options": {
+          "appendAttribution": false,
+          "buttonLabel": "Procesar",
+          "respondWithOptions": {
+            "values": {
+              "formSubmittedText": "Recibirás el output en el mail que indicaste."
+            }
+          },
+          "customCss": "/* ====== Tema azul + Open Sans ====== */\n:root {\n  /* Tipografía */\n  --font-family: 'Open Sans', Arial, sans-serif;\n  --font-weight-normal: 400;\n  --font-weight-bold: 600;\n\n  /* Tamaños (tus valores originales) */\n  --font-size-body: 12px;\n  --font-size-label: 14px;\n  --font-size-test-notice: 12px;\n  --font-size-input: 14px;\n  --font-size-header: 20px;\n  --font-size-paragraph: 14px;\n  --font-size-link: 12px;\n  --font-size-error: 12px;\n  --font-size-html-h1: 28px;\n  --font-size-html-h2: 20px;\n  --font-size-html-h3: 16px;\n  --font-size-html-h4: 14px;\n  --font-size-html-h5: 12px;\n  --font-size-html-h6: 10px;\n  --font-size-subheader: 14px;\n\n  /* Paleta AZUL */\n  --color-background: #f5f8ff;\n  --color-test-notice-text: #1e40af;\n  --color-test-notice-bg: #eef2ff;\n  --color-test-notice-border: #c7d2fe;\n\n  --color-card-bg: #ffffff;\n  --color-card-border: #dbeafe;\n  --color-card-shadow: rgba(37, 99, 235, 0.06);\n\n  --color-link: #2563eb;\n  --color-header: #1e3a8a;\n  --color-label: #334155;\n  --color-input-border: #c7d2fe;\n  --color-input-text: #334155;\n  --color-focus-border: #2563eb;\n  --color-submit-btn-bg: #1d4ed8;\n  --color-submit-btn-text: #ffffff;\n  --color-error: #dc2626;\n  --color-required: #1d4ed8;\n  --color-clear-button-bg: #94a3b8;\n  --color-html-text: #475569;\n  --color-html-link: #2563eb;\n  --color-header-subtext: #64748b;\n\n  /* Bordes / spacing / dimensiones (tus valores) */\n  --border-radius-card: 8px;\n  --border-radius-input: 6px;\n  --border-radius-clear-btn: 50%;\n  --card-border-radius: 8px;\n\n  --padding-container-top: 24px;\n  --padding-card: 24px;\n  --padding-test-notice-vertical: 12px;\n  --padding-test-notice-horizontal: 24px;\n  --margin-bottom-card: 16px;\n  --padding-form-input: 12px;\n  --card-padding: 24px;\n  --card-margin-bottom: 16px;\n\n  --container-width: 448px;\n  --submit-btn-height: 48px;\n  --checkbox-size: 18px;\n\n  --box-shadow-card: 0px 4px 16px 0px var(--color-card-shadow);\n  --opacity-placeholder: 0.5;\n}\n\n/* Forzar uso de Open Sans en todo */\nbody, input, select, textarea, button {\n  font-family: var(--font-family) !important;\n}\n\n/* Estados de foco y botón enviar en azul */\ninput:focus, select:focus, textarea:focus {\n  outline: 2px solid var(--color-focus-border) !important;\n  border-color: var(--color-focus-border) !important;\n}\nbutton[type=\"submit\"] {\n  background: var(--color-submit-btn-bg) !important;\n  color: var(--color-submit-btn-text) !important;\n  border: 1px solid var(--color-submit-btn-bg) !important;\n  height: var(--submit-btn-height);\n  border-radius: var(--border-radius-input);\n}\nbutton[type=\"submit\"]:hover { filter: brightness(0.96); }\nbutton[type=\"submit\"]:active { filter: brightness(0.92); }\n\n/* Logo centrado arriba del formulario (cambia la URL) */\n/* Replace the existing body::before with this for the top logo */\nbody::before {\n  content: \"\";\n  display: block;\n  height: 48px;\n  width: 150px; /* Width of just the first logo */\n  margin: 8px auto 16px; /* Center horizontally with auto margins */\n  background-image: url('https://upload.wikimedia.org/wikipedia/commons/0/0d/Logo-bcp-vector.svg');\n  background-repeat: no-repeat;\n  background-position: center; /* Center the logo */\n  background-size: contain; /* Size appropriately */\n  opacity: 0.98;\n}\n\n/* Add this for the bottom logo */\nbody::after {\n  content: \"\";\n  display: block;\n  height: 48px;\n  width: 70px; /* Width of just the second logo */\n  margin: 16px auto 8px; /* Center horizontally with auto margins */\n  background-image: url('https://lh3.googleusercontent.com/d/1FuktbEWdVSB1OTAVjeKiq8che2p7bT_g');\n  background-repeat: no-repeat;\n  background-position: center; /* Center the logo */\n  background-size: 80px auto; /* Size appropriately */\n  opacity: 0.98;\n  position: fixed; /* Fix at the bottom */\n  bottom: 20px; /* Distance from bottom */\n  left: 50%; /* Center horizontally */\n  transform: translateX(-50%); /* Adjust for perfect centering */\n}\n"
+        }
+      },
+      "type": "n8n-nodes-base.formTrigger",
+      "typeVersion": 2.2,
+      "position": [
+        -3168,
+        -512
+      ],
+      "id": "b37611a1-3901-4f7e-82d8-b2bd9d55de57",
+      "name": "On form submission",
+      "webhookId": "34790493-9f20-4865-b810-8a06de281bac"
+    },
+    {
+      "parameters": {
+        "modelName": "models/gemini-2.5-pro",
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatGoogleGemini",
+      "typeVersion": 1,
+      "position": [
+        -944,
+        -288
+      ],
+      "id": "c299491a-bbe2-4ac2-845b-72bcd141989c",
+      "name": "Google Gemini Chat Model",
+      "credentials": {
+        "googlePalmApi": {
+          "id": "iA277AlQGEKwrqsI",
+          "name": "Google Gemini(PaLM) Api account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "value": "claude-sonnet-4-20250514",
+          "mode": "list",
+          "cachedResultName": "Claude Sonnet 4"
+        },
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatAnthropic",
+      "typeVersion": 1.3,
+      "position": [
+        -912,
+        -64
+      ],
+      "id": "b3aca6a3-2f5a-4c86-9834-335747929a67",
+      "name": "Anthropic Chat Model",
+      "credentials": {
+        "anthropicApi": {
+          "id": "uJeBA6A2YOOdiVMu",
+          "name": "Anthropic account"
+        }
+      }
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Code: parsea email + normaliza binario": {
+      "main": [
+        []
+      ]
+    },
+    "IF: faltan email/archivo?": {
+      "main": [
+        [
+          {
+            "node": "AI Agent: Optimiza SQL",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "AI Agent: Eval complejidad",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Move Binary Data (→ sql_text)": {
+      "main": [
+        [
+          {
+            "node": "IF: faltan email/archivo?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Agent: Eval complejidad": {
+      "main": [
+        [
+          {
+            "node": "Download Pyspark Output Example",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Agent: Optimiza SQL": {
+      "main": [
+        [
+          {
+            "node": "Code: extrae SQL optimizado",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code: extrae SQL optimizado": {
+      "main": [
+        [
+          {
+            "node": "AI Agent: Eval complejidad",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Agent: SQL→PySpark": {
+      "main": [
+        [
+          {
+            "node": "Code: extrae PySpark",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code: extrae PySpark": {
+      "main": [
+        [
+          {
+            "node": "Code: arma .py (triple-quotes + PySpark)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code: arma .py (triple-quotes + PySpark)": {
+      "main": [
+        [
+          {
+            "node": "Move Binary Data (texto → pyfile)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Move Binary Data (texto → pyfile)": {
+      "main": [
+        [
+          {
+            "node": "Google Drive: upload .py",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Send a message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google Drive: upload .py": {
+      "main": [
+        [
+          {
+            "node": "Google Drive: share (anyone)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google Drive: share (anyone)": {
+      "main": [
+        [
+          {
+            "node": "Code: prep log + link",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code: prep log + link": {
+      "main": [
+        [
+          {
+            "node": "Google Sheets: append",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenAI Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "AI Agent: Eval complejidad",
+            "type": "ai_languageModel",
+            "index": 0
+          },
+          {
+            "node": "AI Agent: Optimiza SQL",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Calculator": {
+      "ai_tool": [
+        [
+          {
+            "node": "AI Agent: Eval complejidad",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Structured Output Parser": {
+      "ai_outputParser": [
+        [
+          {
+            "node": "AI Agent: Eval complejidad",
+            "type": "ai_outputParser",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Download Pyspark Rules": {
+      "main": [
+        [
+          {
+            "node": "Move Binary Data (rules)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Download Pyspark Output Example": {
+      "main": [
+        [
+          {
+            "node": "Move Binary Data (example)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Move Binary Data (example)": {
+      "main": [
+        [
+          {
+            "node": "Download Pyspark Rules",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Move Binary Data (rules)": {
+      "main": [
+        [
+          {
+            "node": "AI Agent: SQL→PySpark",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Chat Trigger": {
+      "main": [
+        [
+          {
+            "node": "Code: parsea email + normaliza binario",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "On form submission": {
+      "main": [
+        [
+          {
+            "node": "Move Binary Data (→ sql_text)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google Gemini Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "AI Agent: SQL→PySpark",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Anthropic Chat Model": {
+      "ai_languageModel": [
+        []
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "versionId": "30406772-5bd9-47bb-8c65-688f5d09b912",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "bd32f67093ab36bc51cf48d54e45f8c1a475515babe7d64a2062ebed5cd5abf2"
+  },
+  "id": "q9VXBggJc6e5xAFJ",
+  "tags": []
+}

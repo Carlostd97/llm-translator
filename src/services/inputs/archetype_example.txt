@@ -1,0 +1,437 @@
+```python
+# Databricks notebook source
+from pyspark_archetype.common.dicts import LazyDict
+from pyspark_archetype.parameters.process_parameter import Joins
+from pyspark_archetype.transformation.transformer import BaseTransformer
+
+from pyspark.sql import DataFrame
+
+from pyspark.sql.functions import (
+    col,
+    max as spark_max,
+    broadcast,
+    date_format,
+    current_date,
+    current_timestamp,
+    add_months,
+    to_date,
+    lit,
+    when,
+    row_number,
+    count,
+    sum as spark_sum,
+    trim,
+)
+from pyspark.sql.window import Window
+from datetime import datetime, timedelta
+from dateutil.relativedelta import relativedelta
+
+
+class Transformation(BaseTransformer, Joins):
+    """
+    Transformations associated with the generation of dtr_ptrans_mart_transacciones.
+    """
+
+    def __init__(self) -> None:
+        """
+        Instance Reader/Writer, dynamic params (fechas/periodos), schemas and catalog.
+        """
+        super().__init__()
+        
+        self._local_parameters = self.parameters
+
+        # Catálogo y esquemas parametrizados
+        self.catalogo = self._local_parameters["PRM_SPARK_CATALOG"]
+        self.prm_spark_esquema_cmaplamay_infoclimay = self._local_parameters[
+            "PRM_SPARK_ESQUEMA_DDV_CMAPLAMAY_INFOCLIMAY"
+        ]
+        self.prm_spark_esquema_udv_int = self._local_parameters[
+            "PRM_SPARK_ESQUEMA_UDV_INT"
+        ]
+        self.prm_spark_esquema_tabla_final = self._local_parameters[
+            "PRM_SPARK_ESQUEMA_TABLA_FINAL"
+        ]
+        
+        # Fechas/periodos dinámicos
+        fecha_rutina_str = self._local_parameters["PRM_SPARK_FECHA_RUTINA"]
+        if not fecha_rutina_str:
+            fecha_rutina_str = datetime.today().strftime("%Y-%m-%d")
+        self.prm_spark_fecha_rutina = fecha_rutina_str
+
+        dt_rutina = datetime.strptime(fecha_rutina_str, "%Y-%m-%d")
+        self.codmes_actual = int(dt_rutina.strftime("%Y%m"))
+        self.codmes_siguiente = int((dt_rutina + relativedelta(months=1)).strftime("%Y%m"))
+        # Límites del mes de la fecha de rutina
+        fec_ini_mes_dt = dt_rutina.replace(day=1)
+        fec_fin_mes_dt = (fec_ini_mes_dt + relativedelta(months=1)) - timedelta(days=1)
+        self.fec_ini_mes = fec_ini_mes_dt.date()
+        self.fec_fin_mes = fec_fin_mes_dt.date()
+
+        # Máximo periodo dinámico del dominio principal (se setea al leer HM_CLIENTEPLAMAY)
+        self.max_codmes_clientes = None
+        
+    def __logger_info(self, mensaje):
+        """
+        Imprimir mensaje modo log y print
+        :param mensaje: mensaje a imprimir
+        :return:
+        """
+        self.logger.info("::: Logger ::: " + str(mensaje))
+
+    # -----------------------
+    # MÉTODOS DE LECTURA
+    # -----------------------
+
+    def get_cliente_plamay_df(self) -> DataFrame:
+        """
+        Lectura única de HM_CLIENTEPLAMAY con filtro temprano al máximo codmes.
+        Define self.max_codmes_clientes para su reutilización.
+        """
+        src = self._reader.read(
+            table="HM_CLIENTEPLAMAY",
+            schema=self.prm_spark_esquema_cmaplamay_infoclimay,
+            catalog=self.catalogo,
+            fields=["desbcasectoristaajustado",
+                    "codclavepartycli",
+                    "codinternocomputacional",
+                    "destipclasifriesgobcp",
+                    "codsubsegmento",
+                    "codmes",
+                    "codsector"]
+        )
+
+        return src.filter(col("codmes") == self.codmes_actual).select(
+            col("codclavepartycli"),
+            col("codinternocomputacional"),
+            col("destipclasifriesgobcp"),
+            col("codsubsegmento"),
+            col("desbcasectoristaajustado"),
+            col("codsector"),
+            col("codmes")
+        )
+
+    def get_jerarquia_plamay_df(self) -> DataFrame:
+        """
+        HM_JERARQUIAFUNCIONALPLAMAY filtrado por el mismo max codmes y sectoristas válidos.
+        """
+        src = self._reader.read(
+            table="HM_JERARQUIAFUNCIONALPLAMAY",
+            schema=self.prm_spark_esquema_cmaplamay_infoclimay,
+            catalog=self.catalogo,
+            fields=["codmes",
+                    "codsector",
+                    "codbcasectorista"]
+        )
+        # Usa el máximo periodo calculado desde cliente_plamay
+        return src.filter(
+            (col("codmes") == self.codmes_actual) & (col("codbcasectorista").isin("COR", "EMP", "INT", "NEG"))
+        ).select(
+            col("codmes"),
+            col("codsector")
+        )
+
+    def get_tipo_cambio_df(self) -> DataFrame:
+        """
+        Último tipo de cambio SBS del mes para monedas con destino SOL (0001).
+        """
+        df_tc_src = self._reader.read(
+            table="H_TIPOCAMBIO",
+            schema=self.prm_spark_esquema_udv_int,
+            catalog=self.catalogo,
+            fields=["fectipcambio",
+                    "codmonedaorigen",
+                    "codmonedadestino",
+                    "mtocambiomonedaorigenmonedadestino",
+                    "destipclasifinternatipcambio"]
+        ).filter(
+            (date_format(col("fectipcambio"), "yyyyMM") == str(self.codmes_actual))
+            & (col("mtocambiomonedaorigenmonedadestino") > 0)
+            & (col("destipclasifinternatipcambio") == "TIPO DE CAMBIO SBS")
+            & (col("codmonedadestino") == "0001")
+        ).select(
+            col("codmonedaorigen"),
+            col("mtocambiomonedaorigenmonedadestino"),
+            date_format(col("fectipcambio"), "yyyyMM").alias("codmescambio"),
+            col("fectipcambio")
+        )
+
+        w = Window.partitionBy("codmescambio", "codmonedaorigen").orderBy(col("fectipcambio").desc())
+
+        return df_tc_src.select(
+            col("codmonedaorigen"),
+            col("mtocambiomonedaorigenmonedadestino"),
+            col("codmescambio"),
+            col("fectipcambio"),
+            row_number().over(w).alias("fila"),
+        ).filter(col("fila") == 1).select(
+            col("codmonedaorigen"),
+            col("mtocambiomonedaorigenmonedadestino")
+        )
+
+    def get_cuentas_df(self) -> DataFrame:
+        """
+        Catálogo de cuentas financieras.
+        """
+        return self._reader.read(
+            table="M_CUENTAFINANCIERA",
+            schema=self.prm_spark_esquema_udv_int,
+            catalog=self.catalogo,
+            fields=["codclavecta",
+                    "codclavepartycli"]
+        ).select(
+            col("codclavecta"),
+            col("codclavepartycli")
+        )
+
+    def get_transacciones_df(self) -> DataFrame:
+        """
+        Transacciones de cuentas de depósito acotadas al mes de la fecha de rutina.
+        """
+        return self._reader.read(
+            table="H_TRANSACCIONCUENTADEPOSITO",
+            schema=self.prm_spark_esquema_udv_int,
+            catalog=self.catalogo,
+            fields = ["codclavecta",
+                        "codopetrx",
+                        "destrx",
+                        "mtotrx",
+                        "codmoneda",
+                        "fecdia"]
+        ).filter(
+            col("fecdia").between(self.fec_ini_mes, self.fec_fin_mes)
+        )
+
+    # -----------------------
+    # MÉTODOS DE NEGOCIO
+    # -----------------------
+
+    @staticmethod
+    def build_clientes_perfil(cliente_df: DataFrame, jerarquia_df: DataFrame) -> DataFrame:
+        """
+        Construye el perfil de clientes filtrado y ajusta la banca internacional.
+        """
+        return cliente_df.join(
+            jerarquia_df, on=["codmes", "codsector"], how="inner"
+        ).select(
+            when(col("desbcasectoristaajustado") == "INTERNACIONAL", "CORPORATIVA")
+            .otherwise(col("desbcasectoristaajustado")).alias("desbcasectoristaajustado"),
+            col("codclavepartycli"),
+            trim(col("codinternocomputacional")).alias("codinternocomputacional"),
+            col("destipclasifriesgobcp"),
+            col("codsubsegmento"),
+        )
+
+    @staticmethod
+    def build_saving_univ(trans_df: DataFrame, cuentas_df: DataFrame, clientes_perfil_df: DataFrame) -> DataFrame:
+        """
+        Universo base de transacciones Saving con join a cuentas y perfil de clientes.
+        """
+        return trans_df.join(
+            cuentas_df, "codclavecta", "inner"
+        ).join(
+            clientes_perfil_df, "codclavepartycli", "inner"
+        ).select(
+            col("codinternocomputacional"),
+            col("codopetrx"),
+            col("destrx"),
+            col("mtotrx"),
+            col("codmoneda"),
+        )
+
+    @staticmethod
+    def build_saving_indicadores(df_univ: DataFrame) -> [DataFrame, DataFrame, DataFrame]:
+        """
+        Construcción de subconjuntos por reglas de indicadores (saving_01, saving_02, saving_03).
+        """
+        # Reglas saving_01
+        cond_saving_01 = (col("codopetrx") == "4402") & col("destrx").like("PAG LETRA%")
+        cond_saving_02 = (col("codopetrx") == "4703") & (col("destrx").like("DETRACC%") | col("destrx").like("DTR.MSV%"))
+        cond_saving_03 = (col("codopetrx") == "4753") & col("destrx").like("PAGOS AFP%")
+        cond_saving_04 = (col("codopetrx") == "4752") & col("destrx").like("A%")
+        cond_saving_05 = (col("codopetrx") == "4704") & col("destrx").like("PAG IMP%")
+        cond_saving_06 = (col("codopetrx") == "4402") & col("destrx").like("A%")
+        cond_saving_07 = col("codopetrx").isin("4508", "4509") & col("destrx").like("BCR-%")
+        cond_saving_08 = col("codopetrx").isin("4402", "4406") & col("destrx").like("TRANSFERENCIA CCE%")
+        cond_saving_09 = (col("codopetrx") == "4405") & col("destrx").like("%TLC%CHQGER%")
+        cond_saving_10 = (col("codopetrx") == "4912") & col("destrx").like("COMIS.PAGO DETRACC%")
+        cond_saving_11 = (col("codopetrx") == "2601") & col("destrx").like("%SERVICIO CREDICARGO%")
+        cond_saving_12 = (col("codopetrx") == "2701") & (
+            col("destrx").like("TRANSF DE OTRA CTA%")
+            | col("destrx").like("TRAN.CTAS.TERC.HK%")
+            | col("destrx").like("TRAN.CTAS.TERC.BM%")
+        )
+        cond_saving_13 = (col("codopetrx") == "4406") & col("destrx").like("A%")
+
+        codindicador_expr_01 = (
+            when(cond_saving_01, "PTLETR")
+            .when(cond_saving_02, "PIDSUN")
+            .when(cond_saving_03, "PIPAFP")
+            .when(cond_saving_04, "PISADU")
+            .when(cond_saving_05, "PISPDT")
+            .when(cond_saving_06, "TRTACT")
+            .when(cond_saving_07, "TRBCR")
+            .when(cond_saving_08, "TRCCE")
+            .when(cond_saving_09, "CGCOTL")
+            .when(cond_saving_10, "PIDSUC")
+            .when(cond_saving_11, "RCCRDA")
+            .when(cond_saving_12, "RCTINA")
+            .when(cond_saving_13, "TRTECP")
+        )
+
+        df_saving_01 = df_univ.filter(
+            col("codopetrx").isin("4402", "4703", "4753", "4752", "4704", "4508", "4509", "4406", "4405", "4912", "2601", "2701")
+        ).select(
+            col("*"),
+            codindicador_expr_01.alias("codindicador"),
+        ).filter(
+            col("codindicador").isNotNull()
+        )
+
+        # Reglas saving_02
+        codindicador_expr_02 = (
+            when(
+                (col("codopetrx") == "4909")
+                & (col("destrx").like("COM.MANT.CREDINEG%") | (trim(col("destrx")) == "MANT TD ADIC NEG")),
+                "CSCRNE",
+            )
+            .when(
+                (col("codopetrx") == "1001") & col("destrx").like("DEP.EN EFECTIVO%"),
+                "RCDEEA",
+            )
+            .when(
+                (col("codopetrx") == "2205") & col("destrx").like("TRA O/CTA - AGENTE%"),
+                "RCTCAA",
+            )
+        )
+
+        df_saving_02 = df_univ.filter(
+            col("codopetrx").isin("4909", "1001", "2205")
+        ).select(
+            col("*"),
+            codindicador_expr_02.alias("codindicador"),
+        ).filter(
+            col("codindicador").isNotNull()
+        )
+
+        # Reglas saving_03
+        df_saving_3 = df_univ.filter(col("codopetrx") == "2402").select(
+            col("*"),
+            lit("RCTRTL").alias("codindicador"),
+        )
+
+        return df_saving_01, df_saving_02, df_saving_3
+
+    @staticmethod
+    def aggregate_saving(df_in: DataFrame, df_tipo_cambio: DataFrame, tipo: str) -> DataFrame:
+        """
+        Agrega por codinternocomputacional y codindicador con conversión a SOL.
+        """
+        monto_expr = spark_sum(
+            when(col("codmoneda") == "0001", col("mtotrx"))
+            .otherwise(col("mtotrx") * col("mtocambiomonedaorigenmonedadestino"))
+        )
+
+        return df_in.join(
+            broadcast(df_tipo_cambio),
+            on=(df_in["codmoneda"] == df_tipo_cambio["codmonedaorigen"]),
+            how="left",
+        ).groupBy(
+            col("codinternocomputacional"),
+            col("codindicador"),
+        ).agg(
+            count(lit(1)).alias("numoper"),
+            monto_expr.alias("monto"),
+        ).select(
+            col("codindicador"),
+            lit(tipo).alias("tip_transaccion"),
+            col("numoper"),
+            col("monto"),
+            col("codinternocomputacional"),
+        )
+
+    def build_final(self, df_saving: DataFrame, df_clientes_perfil: DataFrame) -> DataFrame:
+        """
+        Composición final con columnas tipificadas y metadatos de ejecución.
+        """
+        return df_saving.join(
+            df_clientes_perfil,
+            on="codinternocomputacional",
+            how="left",
+        ).select(
+            lit(None).cast("string").alias("codclavecic"),
+            col("destipclasifriesgobcp").alias("clasriesgosbs"),
+            col("codsubsegmento").alias("codsegmento"),
+            col("desbcasectoristaajustado").alias("banca"),
+            lit(None).cast("string").alias("flgagente"),
+            lit(self.max_codmes_clientes).cast("int").alias("codmes"),
+            col("codindicador"),
+            col("tip_transaccion"),
+            col("numoper").cast("int").alias("numoper"),
+            col("monto").cast("decimal(21,4)").alias("monto"),
+            col("codinternocomputacional"),
+            lit(self.prm_spark_fecha_rutina).cast("date").alias("fecrutina"),
+            current_timestamp().alias("fecactualizacionregistro"),
+            lit("D").cast("string").alias("tipfrecuenciaregistro"),
+        )
+
+    # -----------------------
+    # ORQUESTADOR
+    # -----------------------
+    def transformer(self) -> None:
+
+        # Lecturas
+        self.__logger_info("####### LECTURA DE INPUTS #######")
+        self.__logger_info(">>> Lectura fuente: HM_CLIENTEPLAMAY")
+        cliente_plamay_df = self.get_cliente_plamay_df()
+
+        self.__logger_info(">>> Lectura fuente: HM_JERARQUIAFUNCIONALPLAMAY")
+        jerarquia_plamay_df = self.get_jerarquia_plamay_df()
+
+        self.__logger_info(">>> Lectura fuente: H_TIPOCAMBIO")
+        tipo_cambio_df = self.get_tipo_cambio_df()
+
+        self.__logger_info(">>> Lectura fuente: M_CUENTAFINANCIERA")
+        cuentas_df = self.get_cuentas_df()
+
+        self.__logger_info(">>> Lectura fuente: H_TRANSACCIONCUENTADEPOSITO")
+        transacciones_df = self.get_transacciones_df()
+
+        # Transformaciones
+        self.__logger_info("####### TRANSFORMACIONES #######")
+        self.__logger_info(">>> Construcción perfil de clientes")
+        clientes_perfil_df = self.build_clientes_perfil(cliente_plamay_df, jerarquia_plamay_df)
+
+        self.__logger_info(">>> Universo de transacciones saving")
+        saving_univ_df = self.build_saving_univ(transacciones_df, cuentas_df, clientes_perfil_df)
+
+        self.__logger_info(">>> Construcción de indicadores (saving_01, saving_02, saving_03)")
+        saving_01_df, saving_02_df, saving_03_df = self.build_saving_indicadores(saving_univ_df)
+
+        self.__logger_info(">>> Agregaciones por indicador")
+        agg_01_df = self.aggregate_saving(saving_01_df, tipo_cambio_df, "E")
+        agg_02_df = self.aggregate_saving(saving_02_df, tipo_cambio_df, "M")
+        agg_03_df = self.aggregate_saving(saving_03_df, tipo_cambio_df, "E")
+
+        self.__logger_info(">>> Unión de agregados")
+        saving_unificado_df = agg_01_df.unionAll(agg_02_df).unionAll(agg_03_df)
+
+        self.__logger_info(">>> Composición final")
+        df_final = self.build_final(saving_unificado_df, clientes_perfil_df)
+
+        # Escritura
+        self.__logger_info("####### ESCRITURA #######")
+        dfs = LazyDict({
+            "dtr_ptrans_mart_transacciones": {
+                "dataframe": df_final,
+                "table": "DTR_PTRANS_MART_TRANSACCIONES",
+                "schema": self.prm_spark_esquema_edv_planmayorista_001,
+                "catalog": self.catalogo,
+                "partitionBy": ["codmes"],
+                "mode": "append",
+            }
+        })
+        self._writer.write(dfs)
+
+        self.__logger_info("> Fin de proceso")
+        pass
+```

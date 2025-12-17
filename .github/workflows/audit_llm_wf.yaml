@@ -1,0 +1,32 @@
+name: LLM Audit (reusable)
+on:
+ workflow_call:
+   inputs:
+     path:              { required: false, type: string, default: "./src" }
+     pattern:           { required: false, type: string, default: "**/*.py" }
+     exclude:           { required: false, type: string, default: ".venv,__pycache__,.git" }
+     context:           { required: false, type: string, default: "" }
+     max_chars:         { required: false, type: string, default: "60000" }
+     outdir:            { required: false, type: string, default: ".llm_review" }
+jobs:
+ audit:
+   runs-on: ubuntu-latest
+   steps:
+     - uses: actions/checkout@v4
+     # Exporta secrets/vars que te lleguen del repo consumidor
+     - name: Export LLM env
+       run: |
+         echo "DATABRICKS_ENDPOINT=${{ secrets.DATABRICKS_ENDPOINT }}" >> $GITHUB_ENV
+         echo "DATABRICKS_TOKEN=${{ secrets.DATABRICKS_TOKEN }}" >> $GITHUB_ENV
+         echo "LLM_MODEL=${{ vars.DATABRICKS_LLM_MODEL }}" >> $GITHUB_ENV
+     # Llama al action local (action.yml) de ESTE repo
+     - name: Run LLM Audit
+       uses: BCP-Data-Analytics/data-analytics-reusable-actions/audit-llm@luissanchezp/feature-fortify
+       with:
+         working-directory: ${{ inputs.working-directory }}
+         path:              ${{ inputs.path }}
+         pattern:           ${{ inputs.pattern }}
+         exclude:           ${{ inputs.exclude }}
+         context:           ${{ inputs.context }}
+         max_chars:         ${{ inputs.max_chars }}
+         outdir:            ${{ inputs.outdir }}

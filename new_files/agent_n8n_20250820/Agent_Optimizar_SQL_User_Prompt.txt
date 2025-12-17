@@ -1,0 +1,20 @@
+={{ (() => {
+  const fn = ($json['Tu Campana'] && $json['Tu Campana'].filename)
+    ? String($json['Tu Campana'].filename).toLowerCase()
+    : '';
+
+  const isSql = /\.sql$/i.test(fn);
+  const isPy  = /\.py$/i.test(fn);
+
+  const pyText  = $json.data || '';
+
+  if (isSql) {
+    const sqlText = $node["Code: extrae SQL optimizado"]?.json?.sql_optimized || $json.data || '';
+    return 'Evalúa la complejidad de esta sentencia SQL y devuelve SOLO JSON válido conforme al esquema.\n```sql\n' + sqlText + '\n```';
+  }
+  if (isPy) {
+    return 'Evalúa la complejidad de este script de Python y devuelve SOLO JSON válido conforme al esquema.\n```python\n' + pyText + '\n```';
+  }
+  // Fallback si no se reconoce la extensión
+  return 'Evalúa la complejidad del contenido adjunto y devuelve SOLO JSON válido conforme al esquema.\n```\n' + (sqlText || pyText) + '\n```';
+})() }}

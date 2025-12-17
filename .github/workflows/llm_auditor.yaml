@@ -1,0 +1,17 @@
+name: Auditoría LLM
+on:     # <- ajústalo a tu rama
+ pull_request:
+   branches: [ develop ]
+   
+ workflow_dispatch:
+jobs:
+ call-llm-audit:
+   uses: ./.github/workflows/audit_llm_wf.yaml   # <-- cambia org/repo y tag
+   with:
+     path: "."                     # carpeta a escanear en el REPO CONSUMIDOR (ver nota abajo)
+     pattern: "**/*.py"
+     exclude: ".venv,__pycache__,.git"
+     context: "Auditoría CI en develop"
+     max_chars: "50000"
+     outdir: ".llm_review"
+   secrets: inherit

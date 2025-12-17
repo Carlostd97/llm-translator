@@ -1,0 +1,120 @@
+# Guía de buenas prácticas PySpark
+
+> Usa esta lista como checklist antes de entregar tu código.
+
+---
+
+## 1. Lectura de tablas
+- Utiliza `spark.read.table()`.
+- Si el nombre **no** comienza con `catalog_lhcl_prod_bcp.`, antepón ese prefijo para indicar el *schema* correcto.
+
+## 2. Filtrado de periodos
+- **Evita** valores hard‑codeados (fechas, meses, semanas).  
+- Implementa y reutiliza la función `get_max_codmes` del código ejemplo para generar variables con el máximo periodo disponible en cada tabla procesada.
+
+```python
+# Definimos la función para obtener el máximo codmes de una tabla
+def get_max_codmes(table_path,period_col):
+    return spark.read.table(table_path).select(F.max(period_col)).first()[0]
+
+# Obtenemos los valores máximos de codmes que se usarán repetidamente
+max_codmes_perfil_rubro = get_max_codmes("catalog_lhcl_prod_bcp.bcp_ddv_dyaanlytc_an_coeaam_vu.hm_perfilpersonarubrocomercial","codmes")
+max_codmes_variables = get_max_codmes("catalog_lhcl_prod_bcp.bcp_ddv_segmentos_consumo_vu.hm_variableclientebancapersona","codmes")
+max_codmes_prospectos = get_max_codmes("catalog_lhcl_prod_bcp.bcp_ddv_vdi_campaniavdi_vu.HM_PROSPECTOCLIENTESEGUROCAMPANIAEXTENSIONVDI","codmes")
+max_codmes_score_vida = get_max_codmes("catalog_lhcl_prod_bcp.bcp_ddv_seg_modvinteligente_vu.hm_scorepropensioncomprasegurovidadevolucion","codmes")
+max_codmes_score_salud = get_max_codmes("catalog_lhcl_prod_bcp.bcp_ddv_seg_modvinteligente_vu.hm_scorepropensioncomprasegurosossalud","codmes")
+```
+## 3. Inserciones
+- Usa `DataFrame.insertInto(<table>)` cuando la tabla ya existe.
+
+## 4. Selección de columnas y alias
+- Referencia columnas con `col()` y aplica `alias` en `select` y `join`.
+- **No** uses `withColumn()` nunca; crea todas las columnas nuevas dentro de un único `select` con alias.
+
+```python
+# ❌ Mala práctica
+df = df.withColumn("new_column", F.lit(0))
+
+# ✅ Buena práctica
+df = df.select(
+    "col1", "col2", "col3",
+    F.lit(0).alias("new_column")
+)
+```
+
+## 5. Eliminación de duplicados
+- Sustituye `DISTINCT()` por `dropDuplicates(subset=[...])`.
+
+```python
+# ❌
+df.Distinct()
+
+# ✅
+df.dropDuplicates(subset=['CODINTERNOCOMPUTACIONAL'])
+```
+
+## 6. Gestión de DataFrames
+- Evita crear cadenas largas de DataFrames intermedios.
+- Encadena transformaciones lógicamente y nombra los DataFrames reutilizables.
+
+## 7. Lectura y filtrado de grandes volúmenes
+- Aplica filtros de filas (`filter`, `where`) **y** de columnas (`select`) lo antes posible.
+- Aprovecha particiones (fechas, `codapp`, etc.).
+
+## 8. Persistencia en memoria/disk
+1. **Primera opción:** no usar `persist()` / `cache()` salvo necesidad probada.  
+2. Si mejora el rendimiento y el DF se reutiliza, persiste:
+
+```python
+df.persist(StorageLevel.MEMORY_ONLY)          # memoria optimizada
+df.persist(StorageLevel.MEMORY_AND_DISK)      # propósito general
+```
+
+3. Libera cuando no se necesite: `df.unpersist()`.
+
+## 9. Acciones después de persistir
+- Evita `count()` inmediato; solo ejecuta acciones indispensables.
+
+## 10. Evita acciones no paralelizables
+*Nunca* uses `collect()`. Emplea alternativas paralelas:
+
+```python
+# ❌
+max_val = df.agg(F.max("period")).collect()[0][0]
+
+# ✅
+max_val = df.selectExpr("max(period) as max_period").first().max_period
+```
+
+## 11. Joins eficientes
+- Realiza `JOIN` primero con las tablas pequeñas y filtradas.
+- No repitas joins sobre la misma tabla.
+- Aplica `broadcast()` a la tabla pequeña:
+
+```python
+df_large.join(broadcast(df_small), "key", "left")
+```
+
+## 12. No uses `rdd.flatMap` para listar valores
+```python
+# ❌
+vals = df.select("col").rdd.flatMap(lambda x: x).collect()
+
+# ✅
+vals = df.agg(F.collect_list("col").alias("vals")).first().vals
+```
+
+---
+
+## Resumen de prácticas
+
+| Práctica a evitar | Práctica recomendada |
+|-------------------|----------------------|
+| `withColumn()` | `select` con alias |
+| `DISTINCT()` | `dropDuplicates(subset)` |
+| Hard‑code de fechas | `get_max_codmes()` |
+| Cadena de DataFrames temporales | Transformaciones encadenadas |
+| `cache()` sin justificación | `persist()` + `unpersist()` cuando aplique |
+| `count()` / `collect()` | Métodos paralelos (`first`, agregaciones) |
+| `join` repetido o sin filtros | `broadcast()` + filtros tempranos |
+| `rdd.flatMap` para coleccionar valores | `collect_list` |

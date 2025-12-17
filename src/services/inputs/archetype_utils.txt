@@ -1,0 +1,330 @@
+```python
+from pyspark.sql import DataFrame, Window, SparkSession
+from pyspark.sql.functions import col, lit, count, current_date, current_timestamp
+from pyspark_archetype.transformation.reader import Reader
+from datetime import datetime, timedelta
+import json
+from typing import List
+import time
+
+
+class Utils(object):
+    """
+    Definition of columns for the savings
+    """
+    def __init__(self, reader: Reader, spark: SparkSession) -> None:
+        self._reader = reader
+        self.spark = spark
+
+    @staticmethod
+    def print_output(valor: str) -> None:
+        """
+        Return impresion of all to use
+        :param valor (str) valor a imprimir
+        :return None
+        """
+        print(f"{valor}")
+
+    @staticmethod
+    def get_previous_date(fecha_rutina, subtract_day: int):
+        format_date = '%Y-%m-%d'
+        previous_date = datetime.strptime(fecha_rutina, format_date) - timedelta(days=subtract_day)
+        previous_string_date = previous_date.strftime(format_date)
+
+        return previous_string_date
+
+    @staticmethod
+    def separar_final_de_rejectados(data_df: DataFrame, key_cols_list: List[str]) -> [DataFrame, DataFrame]:
+
+        indice_name_col = "INDICE"
+        reject_unicidad_por_key = 'KEY'
+
+        columns_from_data_df_list_cols = [col(c.split(".")[-1]) for c in data_df.columns]
+
+        # other method
+        indice_col = count(lit(1)).over(Window.partitionBy([col(x) for x in key_cols_list])).alias(indice_name_col)
+
+        data_indixe_df = data_df.select(columns_from_data_df_list_cols + [indice_col])
+
+        condicion_unicidad_por_key = (col(indice_name_col) == lit(1))
+
+        data_main_df = data_indixe_df.filter(condicion_unicidad_por_key).select(
+            columns_from_data_df_list_cols)  # unicos
+
+        data_rej_df = data_indixe_df.filter(
+            ~(condicion_unicidad_por_key)
+        ).select(
+            columns_from_data_df_list_cols + [lit(reject_unicidad_por_key).alias('tiporeject')]
+        )  # rejectados
+
+        return [data_main_df, data_rej_df]
+
+    @staticmethod
+    def generar_tabla_markdown(data) -> str:
+        """
+        Genera una tabla para el contenido del mensaje
+
+        :param data: Lista con el detalle para convertir a una tabla markdown
+        :return formatted_text: String con el texto formateado
+
+        """
+
+        # Construye el formato deseado con nombres de Tabla en negrita y los resultados de conteo
+        formatted_rows = [f"{nombre} **->** {count} Registros " for nombre, count in data.items()]
+
+        # Concatena las filas en una sola cadena con saltos de línea
+        formatted_text = " **<br>** ".join(formatted_rows)
+
+        return formatted_text
+
+    @staticmethod
+    def send_teams_notification(webhook_url, nombre_proceso, jobarroba,
+                                estado_proceso, tiempo_ejecucion, detalle_proceso,
+                                type_alert_id=0):
+        """
+        Enviar Notificaciones mediante webhoooks
+
+        :param nombre_proceso: Nombre proceso a informar
+        :param estado_proceso: Estado proceso
+        :param tiempo_ejecucion: Tiempo ejecución proceso
+        :param detalle_proceso: Contenido del mensaje
+        :param type_alert_id: Tipo Alerta Warning/Sucess/Error
+        :return:
+
+        """
+
+        if type_alert_id == 0:
+            # Cuando es Warning
+            url_image = "https://cdn0.iconfinder.com/data/icons/social-messaging-ui-color-shapes-3/3/18-512.png"
+        elif type_alert_id == 1:
+            # Cuando es Sucess
+            url_image = "https://static-00.iconduck.com/assets.00/success-icon-512x512-qdg1isa0.png"
+        elif type_alert_id == 2:
+            # Cuando es Error
+            url_image = "https://t3.ftcdn.net/jpg/06/02/35/80/240_F_602358067_MTaipFpj2ioPKAYXA4wEpc6vu5P9QCfb.jpg"
+        else:
+            url_image = ""
+
+        headers = {"Content-Type": "application/json"}
+        payload = {
+            "@type": "MessageCard",
+            "@context": "http://schema.org/extensions",
+            "themeColor": "f74d19",
+            "summary": "Pipeline status alert messages",
+            "title": f"Proceso de: {nombre_proceso.replace('crma_', '')}",
+            "sections": [
+                {
+                    "activityTitle": "Alerta Ejecución Pyspark Archetype: ",
+                    "activitySubtitle": "Equipo responsable responder a la tarjeta",
+                    "activityImage": url_image,
+                    "facts": [
+                        {
+                            "name": "PROCESO:",
+                            "value": nombre_proceso.upper()  # notebook_name
+                        },
+                        {
+                            "name": "ESTADO:",
+                            "value": estado_proceso
+                        },
+                        {
+                            "name": "JOb @:",
+                            "value": jobarroba
+                        },
+                        {
+                            "name": "TIEMPO EJECUCIÓN:",
+                            "value": tiempo_ejecucion
+                        },
+                        {
+                            "name": "DETALLE:",
+                            "value": detalle_proceso
+                        }
+                    ],
+                    "markdown": 'true'
+                }]
+        }
+        import requests
+        response = requests.post(webhook_url, headers=headers, data=json.dumps(payload))
+        return response.status_code
+
+    @staticmethod
+    def format_time(elapsed_time):
+        """
+        Dar formato al tiempo transcurrido
+        """
+
+        horas = int(elapsed_time // 3600)
+        minutos = int((elapsed_time % 3600) // 60)
+        segundos = int(elapsed_time % 60)
+        tiempo_formateado = ""
+
+        if horas > 0:
+            tiempo_formateado += f"{horas} hora(s)"
+        if minutos > 0:
+            tiempo_formateado += f"{minutos} minuto(s)"
+        if horas == 0 and minutos == 0:
+            tiempo_formateado += f"{segundos} segundo(s)"
+
+        return tiempo_formateado
+
+    ### functions to use general
+
+    def logger_info(self, text: str, logger_type:str) -> None:
+        """
+        Imprimir mensaje modo log y print
+        :param text: mensaje a imprimir.
+        :param logger_type: Tipo de Logger.
+        :return:
+        """
+        if logger_type == 'i':
+            self._reader.logger.info(text)
+            Utils.print_output(f'INFO: {text}')
+        if logger_type =='e':
+            self._reader.logger.error(text)
+            Utils.print_output(f'ERROR: {text}')
+
+    @staticmethod
+    def get_fecha() -> None:
+        """
+        Devuelve la fecha y hora actual
+        :return:
+        """
+        fecha = str(datetime.now().strftime('%d-%m-%Y %H:%M:%S'))
+        return fecha
+
+    @staticmethod
+    def AlertaTeams(f):
+        """
+        Decorador para aplicar alertas
+
+        """
+
+        def wrapper(*args, **kwargs):
+            """
+            Wrapper
+
+            """
+            instance = args[0]  # El primer argumento es la instancia (self).
+            e_proceso = None  # Inicializa e_proceso como None al inicio
+            e_send_teams_notification = None
+
+            try:
+                inicio = time.time()
+                result = f(instance, *args[1:], **kwargs)
+                fin = time.time()
+
+                tiempo_transcurrido = fin - inicio
+                tiempo_formateado = Utils.format_time(tiempo_transcurrido)
+                estado = "OK"
+                type_alert = 1
+                detalle = Utils.generar_tabla_markdown(result)
+
+            except Exception as e:
+                e_proceso = e  # Captura la excepción en e_proceso
+                estado = "ERROR"
+                tiempo_formateado = "ERROR"
+                type_alert = 2
+                detalle = str(e_proceso)
+                try:
+                    Utils.send_teams_notification(
+                        webhook_url=instance.webhook_prm_spark_errores,
+                        nombre_proceso=instance.nombre_proceso,
+                        jobarroba=instance.jobarroba,
+                        estado_proceso=estado,
+                        tiempo_ejecucion=tiempo_formateado,
+                        type_alert_id=type_alert,
+                        detalle_proceso=detalle
+                    )
+                    Utils.print_output(f'{Utils.get_fecha()} :ADMIN: Notificación de ERROR enviada')
+
+                except Exception as e_send_teams_notification:
+                    Utils.print_output(f'{Utils.get_fecha()} :ADMIN: No se pudo notificar: {e_send_teams_notification}')
+
+            if instance.ambiente_prm_spark != 'local':
+                try:
+                    Utils.send_teams_notification(
+                        webhook_url=instance.webhook_prm_spark,
+                        nombre_proceso=instance.nombre_proceso,
+                        jobarroba=instance.jobarroba,
+                        estado_proceso=estado,
+                        tiempo_ejecucion=tiempo_formateado,
+                        type_alert_id=type_alert,
+                        detalle_proceso=detalle
+                    )
+                    Utils.print_output(f'{Utils.get_fecha()} :ADMIN: Notificación TEAMS enviada')
+
+                except Exception as e_send_teams_notification:
+                    Utils.print_output(f'{Utils.get_fecha()} :ADMIN: No se pudo notificar: {e_send_teams_notification}')
+            else:
+                Utils.print_output(f'{Utils.get_fecha()} :ADMIN: No se notifico [Local Mode]')
+
+            if estado == "ERROR":
+                Utils.print_output(f'{Utils.get_fecha()} :ADMIN: {detalle}')
+                if e_proceso is not None:
+                    raise e_proceso
+
+        return wrapper
+    @staticmethod
+    def agregacion_columnas(self,prospecto_df, md_desproductocampaniavdi_df, filtro,fecha):
+        join_df = prospecto_df.alias("T1").join(
+            md_desproductocampaniavdi_df.alias("T2"),
+            col("T2.codcampaniavdi") == lit(filtro),
+            "left"
+        ).select(
+            col("T1.codclavepartycli"),
+            col("T1.tiprolcli"),
+            col("T2.codproductovdi"),
+            col("T2.codcampaniavdi"),
+            col("codinternocomputacional"),
+            col("codclaveunicocli"),
+            col("T2.desproductovdi"),
+            col("T2.descampaniavdi"),
+            (col("T1.codmes") + 1).alias("codmes")
+        )
+
+        tipcanalcontactabilidadclivdi = lit("MAIL").alias("tipcanalcontactabilidadclivdi")
+        destipcanalcontactabilidadclivdi = lit("Correo electrónico").cast('string').alias("destipcanalcontactabilidadclivdi")
+        feciniciovigenciaseguro = lit(None).cast('string').alias("feciniciovigenciaseguro")
+        fecfinvigenciaseguro = lit(None).cast('string').alias("fecfinvigenciaseguro")
+        descomentariocampania = lit(None).cast('string').alias("descomentariocampania")
+        codpilotocontrolvdi = lit(None).cast('string').alias("codpilotocontrolvdi")
+        despilotocontrolvdi = lit(None).cast('string').alias("despilotocontrolvdi")
+        desglosafinalidadpilotocontrol = lit(None).alias("desglosafinalidadpilotocontrol")
+        flgclienviocomunicacion = lit("S").alias("flgclienviocomunicacion")
+        fecrutina = lit(fecha).alias('fecrutina')
+        fecactualizacionregistro = current_timestamp().alias('fecactualizacionregistro')
+        tipfrecuenciaregistro = lit('D').alias('tipfrecuenciaregistro')
+
+        select_cols = [col(column) for column in join_df.columns] + [tipcanalcontactabilidadclivdi,
+                                                                     destipcanalcontactabilidadclivdi,
+                                                                     feciniciovigenciaseguro, fecfinvigenciaseguro,
+                                                                     descomentariocampania, codpilotocontrolvdi,
+                                                                     despilotocontrolvdi,
+                                                                     desglosafinalidadpilotocontrol,
+                                                                     flgclienviocomunicacion, fecrutina,
+                                                                     fecactualizacionregistro, tipfrecuenciaregistro]
+
+        final_df = join_df.select(select_cols).select(
+            col("codclavepartycli"),
+            col("tiprolcli"),
+            col("codproductovdi"),
+            col("codcampaniavdi"),
+            col("codinternocomputacional"),
+            col("codclaveunicocli"),
+            col("desproductovdi"),
+            col("descampaniavdi"),
+            col("tipcanalcontactabilidadclivdi"),
+            col("destipcanalcontactabilidadclivdi"),
+            col("feciniciovigenciaseguro"),
+            col("fecfinvigenciaseguro"),
+            col("descomentariocampania"),
+            col("codpilotocontrolvdi"),
+            col("despilotocontrolvdi"),
+            col("desglosafinalidadpilotocontrol"),
+            col("flgclienviocomunicacion"),
+            col('fecrutina'),
+            col('fecactualizacionregistro'),
+            col('tipfrecuenciaregistro'),
+            col("codmes"))
+        return final_df
+
+```

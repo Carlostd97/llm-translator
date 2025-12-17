@@ -1,0 +1,265 @@
+Reescribe el snippet PySpark adjunto para que siga exactamente el arquetipo objetivo, sin romper las reglas corporativas de Pyspark. Devuelve SOLO un bloque python ... :
+```python
+# Importaciones necesarias para el script
+from pyspark.sql.functions import (
+    col, lit, when, max as max_, add_months, to_date, date_format,
+    broadcast, current_date, ntile, concat
+)
+from pyspark.sql.window import Window
+from pyspark.sql.types import StringType, DateType, DecimalType, IntegerType
+from pyspark.storagelevel import StorageLevel
+
+# --- 1. Parámetros y Funciones Utilitarias ---
+
+def get_max_period(table_path: str, period_col: str):
+    """
+    Obtiene el valor máximo de una columna de período (codmes o fecha) en una tabla.
+    Cumple con la regla corporativa de no usar valores hard-codeados.
+    """
+    return spark.read.table(table_path).select(max_(col(period_col))).first()[0]
+
+# Obtención dinámica de los máximos períodos para cada tabla fuente, reutilizando la función
+max_codmes_prospects = get_max_period(
+    "catalog_lhcl_prod_bcp.bcp_ddv_vdi_campaniavdi_vu.HM_PROSPECTOCLIENTESEGUROCAMPANIAEXTENSIONVDI", "CODMES"
+)
+max_codmes_score_vida = get_max_period(
+    "catalog_lhcl_prod_bcp.bcp_ddv_seg_modvinteligente_vu.hm_scorepropensioncomprasegurovidadevolucion", "CODMES"
+)
+max_codmes_saldo = get_max_period(
+    "catalog_lhcl_prod_bcp.bcp_ddv_matrizvariables_v.hm_conceptoresumensaldo", "codmes"
+)
+max_codmes_variables_cliente = get_max_period(
+    "catalog_lhcl_prod_bcp.bcp_ddv_segmentos_consumo_vu.hm_variableclientebancapersona", "CODMES"
+)
+max_fecrutina_fuente_externa = get_max_period(
+    "catalog_lhcl_prod_bcp.bcp_ddv_vdi_campaniavdi_vu.hd_parametroclientefuenteexternacampaniaextensionvdi", "fecrutina"
+)
+
+# Parámetro para la campaña VIAJ0004. El SQL original usa un valor fijo.
+# Se define como variable para facilitar su mantenimiento.
+codmes_compras_extranjero = "202508"
+
+# --- 2. Lectura y Preparación de DataFrames Comunes ---
+
+# Lectura única de la tabla de dimensiones de campaña, para ser reutilizada
+df_campania_dim = spark.read.table("catalog_lhcl_prod_bcp.bcp_ddv_vdi_campaniavdi_vu.md_desproductocampaniavdi")
+
+# DataFrames de campañas específicas, filtrados tempranamente
+df_camp_svd0005 = df_campania_dim.filter(col("codcampaniavdi") == 'SVD0005').select("codproductovdi", "codcampaniavdi", "desproductovdi", "descampaniavdi")
+df_camp_viaj0004 = df_campania_dim.filter(col("codcampaniavdi") == 'VIAJ0004').select("codproductovdi", "codcampaniavdi", "desproductovdi", "descampaniavdi")
+df_camp_svd0003 = df_campania_dim.filter(col("codcampaniavdi") == 'SVD0003').select("codproductovdi", "codcampaniavdi", "desproductovdi", "descampaniavdi")
+
+# DataFrame base de prospectos, leído una vez y persistido para su reutilización
+prospects_df = (
+    spark.read.table("catalog_lhcl_prod_bcp.bcp_ddv_vdi_campaniavdi_vu.HM_PROSPECTOCLIENTESEGUROCAMPANIAEXTENSIONVDI")
+    .filter(col("CODMES") == max_codmes_prospects)
+    .select(
+        col("CODCLAVEPARTYCLI"),
+        col("tiprolcli"),
+        col("codmes"),
+        col("codinternocomputacional"),
+        col("codclaveunicocli"),
+        col("DESSUBSEGMENTO"),
+        col("TIPSEXO").alias("tipsexo"),
+        col("TIPESTADOCIVIL"),
+        col("mtoingresoclustercalculadosolmes"),
+        col("NUMEDADCLI").alias("numedadcli"),
+        col("desdepartamentoresidenciacli")
+    )
+    .dropDuplicates()
+)
+prospects_df.persist(StorageLevel.MEMORY_AND_DISK)
+
+# DataFrame de perfil digital, persistido para reutilización en múltiples campañas
+perf_dig_df = (
+    spark.read.table("catalog_lhcl_prod_bcp.bcp_ddv_segmentos_consumo_vu.hm_variableclientebancapersona")
+    .filter(
+        (col("desclusterdigital").isin('HIGH DIGITAL', 'MID DIGITAL')) &
+        (col("CODMES") == max_codmes_variables_cliente)
+    )
+    .select("codclavepartycli")
+    .dropDuplicates(["codclavepartycli"])
+)
+perf_dig_df.persist(StorageLevel.MEMORY_AND_DISK)
+
+
+# --- 3. Lógica de Campañas Encapsulada en Funciones ---
+
+def _prepare_campania_svd0005(prospects_df, perf_dig_df, df_camp_svd0005):
+    """
+    Prepara los datos para la campaña SVD0005, aplicando filtros de negocio y uniendo fuentes.
+    """
+    window_spec = Window.orderBy(col("numscorepropensioncomprasegurovidadevolucion").desc())
+    seguro_vida_decileado_df = (
+        spark.read.table("catalog_lhcl_prod_bcp.bcp_ddv_seg_modvinteligente_vu.hm_scorepropensioncomprasegurovidadevolucion")
+        .filter(col("CODMES") == max_codmes_score_vida)
+        .select("codclavepartycli", "numscorepropensioncomprasegurovidadevolucion")
+        .dropDuplicates()
+        .select(
+            col("codclavepartycli"),
+            ntile(10).over(window_spec).alias("decil")
+        )
+    )
+
+    saldo_promedio_df = (
+        spark.read.table("catalog_lhcl_prod_bcp.bcp_ddv_matrizvariables_v.hm_conceptoresumensaldo")
+        .filter((col("codmes") == max_codmes_saldo) & (col("prod_mto_sld_pas") >= 2000))
+        .select("codclavepartycli", "prod_mto_sld_pas").dropDuplicates()
+    )
+
+    resultado_df = (
+        prospects_df.filter(col("DESSUBSEGMENTO").isin('CONSUMO', 'BEX'))
+        .join(seguro_vida_decileado_df.filter(col("decil") <= 1), "codclavepartycli", "inner")
+        .join(saldo_promedio_df, "codclavepartycli", "inner")
+        .join(perf_dig_df, "codclavepartycli", "inner")
+        .crossJoin(broadcast(df_camp_svd0005))
+    )
+
+    return resultado_df.select(
+        col("codclavepartycli"), col("tiprolcli"), col("codproductovdi"), col("codcampaniavdi"),
+        date_format(add_months(to_date(concat(col("codmes").cast("string"), lit("01")), "yyyyMMdd"), 1), "yyyyMM").alias("codmes"),
+        col("codinternocomputacional"), col("codclaveunicocli"), col("desproductovdi"), col("descampaniavdi"),
+        lit('MAIL').alias("tipcanalcontactabilidadclivdi"), col("mtoingresoclustercalculadosolmes"),
+        col("numedadcli"), col("prod_mto_sld_pas"), col("dessubsegmento"), col("tipsexo"),
+        col("desdepartamentoresidenciacli"), current_date().alias("fecdia")
+    )
+
+def _prepare_campania_viaj0004(prospects_df, perf_dig_df, df_camp_viaj0004):
+    """
+    Prepara los datos para la campaña VIAJ0004, simulando el join condicional del SQL.
+    """
+    compras_extranjero_df = (
+        spark.read.table("catalog_lhcl_prod_bcp.bcp_udv_int_vu.h_interaccionbancamovil")
+        .filter(
+            (date_format(col("fecdia"), "yyyyMM") == codmes_compras_extranjero) &
+            (col("tipinteraccion") == '495') & (col("flgvalida") == 'S') &
+            (col("flgconfiguracioncompraexterior") == 'S')
+        ).select("codclavepartycli").dropDuplicates(["codclavepartycli"])
+    )
+    
+    camp_row = df_camp_viaj0004.first()
+    
+    resultado_df = (
+        prospects_df
+        .join(compras_extranjero_df, "codclavepartycli", "inner")
+        .join(perf_dig_df, "codclavepartycli", "inner")
+    )
+    
+    return resultado_df.select(
+        col("codclavepartycli"), col("tiprolcli"),
+        when(col("DESSUBSEGMENTO").isin('CONSUMO', 'BEX'), lit(camp_row["codproductovdi"])).alias("codproductovdi"),
+        when(col("DESSUBSEGMENTO").isin('CONSUMO', 'BEX'), lit(camp_row["codcampaniavdi"])).alias("codcampaniavdi"),
+        date_format(add_months(to_date(concat(col("codmes").cast("string"), lit("01")), "yyyyMMdd"), 1), "yyyyMM").alias("codmes"),
+        col("codinternocomputacional"), col("codclaveunicocli"),
+        when(col("DESSUBSEGMENTO").isin('CONSUMO', 'BEX'), lit(camp_row["desproductovdi"])).alias("desproductovdi"),
+        when(col("DESSUBSEGMENTO").isin('CONSUMO', 'BEX'), lit(camp_row["descampaniavdi"])).alias("descampaniavdi"),
+        lit('MAIL').alias("tipcanalcontactabilidadclivdi"), col("mtoingresoclustercalculadosolmes"),
+        col("numedadcli"), col("dessubsegmento"), col("tipsexo"),
+        col("desdepartamentoresidenciacli"), current_date().alias("fecdia")
+    ).filter(col("codcampaniavdi").isNotNull())
+
+def _prepare_campania_svd0003(prospects_df, df_camp_svd0003):
+    """
+    Prepara los datos para la campaña SVD0003.
+    """
+    score_vida_df = (
+        spark.read.table("catalog_lhcl_prod_bcp.bcp_ddv_seg_modvinteligente_vu.hm_scorepropensioncomprasegurovidadevolucion")
+        .filter(col("CODMES") == max_codmes_score_vida)
+        .select("codclavepartycli", "numscorepropensioncomprasegurovidadevolucion").dropDuplicates()
+    )
+
+    base_s_vida_df = (
+        spark.read.table("catalog_lhcl_prod_bcp.bcp_ddv_vdi_campaniavdi_vu.hd_parametroclientefuenteexternacampaniaextensionvdi")
+        .filter((col("codfuenteexterna") == 'SVD0001') & (col("fecrutina") == max_fecrutina_fuente_externa))
+        .select("CODCLAVEPARTYCLI").dropDuplicates(["CODCLAVEPARTYCLI"])
+    )
+
+    base_bexvida_df = (
+        base_s_vida_df
+        .join(score_vida_df, "CODCLAVEPARTYCLI", "inner")
+        .select(col("CODCLAVEPARTYCLI"), col("numscorepropensioncomprasegurovidadevolucion").alias("puntuacion"))
+    )
+
+    resultado_df = (
+        prospects_df.filter((col("numedadcli").between(18, 53)) & (col("DESSUBSEGMENTO") == 'BEX'))
+        .join(base_bexvida_df, on=prospects_df.codclavepartycli == base_bexvida_df.CODCLAVEPARTYCLI, how="inner")
+        .crossJoin(broadcast(df_camp_svd0003))
+    )
+    
+    return resultado_df.select(
+        prospects_df.codclavepartycli, prospects_df.tiprolcli, df_camp_svd0003.codproductovdi,
+        df_camp_svd0003.codcampaniavdi,
+        date_format(add_months(to_date(concat(col("codmes").cast("string"), lit("01")), "yyyyMMdd"), 1), "yyyyMM").alias("codmes"),
+        prospects_df.codinternocomputacional, prospects_df.codclaveunicocli,
+        df_camp_svd0003.desproductovdi, df_camp_svd0003.descampaniavdi,
+        lit('MAIL').alias("tipcanalcontactabilidadclivdi"), prospects_df.mtoingresoclustercalculadosolmes,
+        prospects_df.numedadcli, prospects_df.dessubsegmento, prospects_df.tipsexo,
+        prospects_df.desdepartamentoresidenciacli, col("puntuacion"), current_date().alias("fecdia")
+    )
+
+# --- 4. Orquestación del Proceso ---
+
+df_svd0005_result = _prepare_campania_svd0005(prospects_df, perf_dig_df, df_camp_svd0005)
+df_viaj0004_result = _prepare_campania_viaj0004(prospects_df, perf_dig_df, df_camp_viaj0004)
+df_svd0003_result = _prepare_campania_svd0003(prospects_df, df_camp_svd0003)
+
+prospects_df.unpersist()
+perf_dig_df.unpersist()
+
+# --- 5. Alineación y Unión de Resultados ---
+
+df_svd0005_aligned = df_svd0005_result.select(
+    col("codclavepartycli"), col("tiprolcli"), col("codproductovdi"), col("codcampaniavdi"),
+    col("codmes"), col("codinternocomputacional"), col("codclaveunicocli"),
+    col("desproductovdi"), col("descampaniavdi"), col("tipcanalcontactabilidadclivdi"),
+    lit(None).cast(StringType()).alias("destipcanalcontactabilidadclivdi"), lit(None).cast(DateType()).alias("feciniciovigenciaseguro"),
+    lit(None).cast(DateType()).alias("fecfinvigenciaseguro"), lit(None).cast(StringType()).alias("descomentariocampania"),
+    lit(None).cast(StringType()).alias("codpilotocontrolvdi"), lit(None).cast(StringType()).alias("despilotocontrolvdi"),
+    lit(None).cast(StringType()).alias("desglosafinalidadpilotocontrol"), lit(None).cast(StringType()).alias("flgclienviocomunicacion"),
+    lit(None).cast(DateType()).alias("fecrutina"), lit(None).cast(DateType()).alias("fecactualizacionregistro"),
+    lit(None).cast(StringType()).alias("tipfrecuenciaregistro"), col("fecdia"),
+    col("mtoingresoclustercalculadosolmes").cast(DecimalType(21, 4)), col("numedadcli").cast(IntegerType()),
+    col("prod_mto_sld_pas").cast(DecimalType(21, 4)), col("dessubsegmento"), col("tipsexo"), col("desdepartamentoresidenciacli"),
+    lit(None).cast(DecimalType(21, 4)).alias("puntuacion"), lit('SVD0005').alias("campania")
+)
+
+df_viaj0004_aligned = df_viaj0004_result.select(
+    col("codclavepartycli"), col("tiprolcli"), col("codproductovdi"), col("codcampaniavdi"),
+    col("codmes"), col("codinternocomputacional"), col("codclaveunicocli"),
+    col("desproductovdi"), col("descampaniavdi"), col("tipcanalcontactabilidadclivdi"),
+    lit(None).cast(StringType()).alias("destipcanalcontactabilidadclivdi"), lit(None).cast(DateType()).alias("feciniciovigenciaseguro"),
+    lit(None).cast(DateType()).alias("fecfinvigenciaseguro"), lit(None).cast(StringType()).alias("descomentariocampania"),
+    lit(None).cast(StringType()).alias("codpilotocontrolvdi"), lit(None).cast(StringType()).alias("despilotocontrolvdi"),
+    lit(None).cast(StringType()).alias("desglosafinalidadpilotocontrol"), lit(None).cast(StringType()).alias("flgclienviocomunicacion"),
+    lit(None).cast(DateType()).alias("fecrutina"), lit(None).cast(DateType()).alias("fecactualizacionregistro"),
+    lit(None).cast(StringType()).alias("tipfrecuenciaregistro"), col("fecdia"),
+    col("mtoingresoclustercalculadosolmes").cast(DecimalType(21, 4)), col("numedadcli").cast(IntegerType()),
+    lit(None).cast(DecimalType(21, 4)).alias("prod_mto_sld_pas"), col("dessubsegmento"), col("tipsexo"), col("desdepartamentoresidenciacli"),
+    lit(None).cast(DecimalType(21, 4)).alias("puntuacion"), lit('VIAJ0004').alias("campania")
+)
+
+df_svd0003_aligned = df_svd0003_result.select(
+    col("codclavepartycli"), col("tiprolcli"), col("codproductovdi"), col("codcampaniavdi"),
+    col("codmes"), col("codinternocomputacional"), col("codclaveunicocli"),
+    col("desproductovdi"), col("descampaniavdi"), col("tipcanalcontactabilidadclivdi"),
+    lit(None).cast(StringType()).alias("destipcanalcontactabilidadclivdi"), lit(None).cast(DateType()).alias("feciniciovigenciaseguro"),
+    lit(None).cast(DateType()).alias("fecfinvigenciaseguro"), lit(None).cast(StringType()).alias("descomentariocampania"),
+    lit(None).cast(StringType()).alias("codpilotocontrolvdi"), lit(None).cast(StringType()).alias("despilotocontrolvdi"),
+    lit(None).cast(StringType()).alias("desglosafinalidadpilotocontrol"), lit(None).cast(StringType()).alias("flgclienviocomunicacion"),
+    lit(None).cast(DateType()).alias("fecrutina"), lit(None).cast(DateType()).alias("fecactualizacionregistro"),
+    lit(None).cast(StringType()).alias("tipfrecuenciaregistro"), col("fecdia"),
+    col("mtoingresoclustercalculadosolmes").cast(DecimalType(21, 4)), col("numedadcli").cast(IntegerType()),
+    lit(None).cast(DecimalType(21, 4)).alias("prod_mto_sld_pas"), col("dessubsegmento"), col("tipsexo"), col("desdepartamentoresidenciacli"),
+    col("puntuacion").cast(DecimalType(21, 4)), lit('SVD0003').alias("campania")
+)
+
+df_final = (
+    df_svd0005_aligned
+    .unionAll(df_viaj0004_aligned)
+    .unionAll(df_svd0003_aligned)
+)
+
+# --- 6. Escritura de Resultados ---
+target_table_name = "catalog_lhcl_prod_bcp.bcp_edv_seguros_vdi_001.hd_prospectos_campanias_seguros"
+df_final.write.mode("append").insertInto(target_table_name)\n
+```

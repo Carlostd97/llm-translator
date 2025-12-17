@@ -1,0 +1,227 @@
+```python
+from pyspark.sql.functions import col, lit, when, round, sum, coalesce, rand, row_number, count, max as max_, add_months, last_day, date_format,broadcast,current_timestamp,to_date
+from pyspark.sql.window import Window
+from pyspark.sql.types import DecimalType, StringType
+from pyspark.storagelevel import StorageLevel
+from datetime import datetime, timedelta
+from dateutil.relativedelta import relativedelta
+# Parámetros del proceso
+prm_spark_fecha_rutina=datetime.today().strftime('%Y-%m-%d')
+"""
+    Transformaciones para generar la tabla de campañas de consumo para tarjetas de crédito,
+    unificando diversas lógicas de negocio como Qore, AMEX, PDM y Bonometa.
+    """
+def get_max_value(table_path: str, period_col: str):
+        """
+        Obtiene el valor máximo de una columna en una tabla.
+        - CAMBIO: Implementa la función obligatoria para evitar valores hard-codeados.
+        """
+        return spark.read.table(table_path).select(max_(period_col).alias("max_period_col")).first()[0]
+def _get_deuda_sbs(df_deudor_sbs, fecha_inicio, fecha_fin):
+        """
+        Calcula el porcentaje de deuda en BCP por cliente para un rango de fechas.
+        - CAMBIO: Refactoriza la función original a un método estático.
+        """
+        cod_cuentas_contables = [
+            "14210302020000", "14260302020000", "14250302020000", "14160302020000",
+            "14150202020000", "141102020000", "14210202020000", "14150302020000",
+            "14110302020000", "141602020000", "14250202020000", "14260202020000"
+        ]
+        
+        return df_deudor_sbs.filter(
+            (col("fecrutina").between(fecha_inicio, fecha_fin)) &
+            (col("tipcredito").isin("RE", "MI", "PE")) &
+            (col("codctacontablesbs").isin(cod_cuentas_contables))
+        ).groupBy("codclavepartycli").agg(
+            (round(
+                (sum(when(col("codempsistemafinanciero") == "00001", col("mtodeudasol")).otherwise(0)) /
+                 sum("mtodeudasol")) * 100,
+                2
+            )).alias("porc_bcp")
+        )
+def _get_resultados_pdm(base_pdm_df, vistas_deuda, subsegmentos, destipmarcatarjeta, tipprogramabeneficio=None):
+        """
+        Genera la base de clientes para campañas PDM.
+        - CAMBIO: Refactoriza la función original. Reemplaza withColumn por un único select.
+        """
+        vista_actual, vista_m1, vista_m2, vista_m3 = vistas_deuda
+        
+        base_filtrada_df = base_pdm_df.filter(
+            (col("codsubsegmento").isin(subsegmentos)) &
+            (col("destipmarcatarjeta") == destipmarcatarjeta)
+        )
+
+        if tipprogramabeneficio:
+            base_filtrada_df = base_filtrada_df.filter(col("tipprogramabeneficio") == tipprogramabeneficio)
+        
+        resultados_df = base_filtrada_df.select("codclavepartycli") \
+            .join(vista_actual.select("codclavepartycli", col("porc_bcp").alias("ultimo_sow")), "codclavepartycli", "left") \
+            .join(vista_m1.select("codclavepartycli", col("porc_bcp").alias("sow_m1")), "codclavepartycli", "left") \
+            .join(vista_m2.select("codclavepartycli", col("porc_bcp").alias("sow_m2")), "codclavepartycli", "left") \
+            .join(vista_m3.select("codclavepartycli", col("porc_bcp").alias("sow_m3")), "codclavepartycli", "left")
+
+        return resultados_df.select(
+            col("codclavepartycli"),
+            ((col("sow_m1") + col("sow_m2") + col("sow_m3")) / 3).alias("prom_3um"),
+            coalesce(col("ultimo_sow"), lit(0)).alias("ultimo_sow_coalesce")
+        ).filter(
+            col("prom_3um").isNotNull() &
+            (col("ultimo_sow_coalesce") < col("prom_3um")) &
+            (((col("ultimo_sow_coalesce") / col("prom_3um")) - 1).between(-0.5, -0.1))
+        ).select("codclavepartycli")
+def _get_base_bonometa(base_bonometa_df, subsegmentos, mto_min_default, mto_bono_factor, mto_bono_min, mto_trx_max, anti_join_dfs=None):
+        """
+        Genera la base de clientes para campañas Bonometa.
+        - CAMBIO: Refactoriza y consolida múltiples withColumn en un solo select.
+        """
+        base_df = base_bonometa_df.filter(
+            (col("codsubsegmento").isin(subsegmentos)) &
+            (col("mtoprmtrxtarjetacreditosolu3m").between(0, mto_trx_max)) &
+            (col("mtoprmtrxtarjetacreditosolu3m") <= (col("mtolineacreditosol") * 0.75))
+        )
+
+        if anti_join_dfs:
+            for df in anti_join_dfs:
+                base_df = base_df.join(broadcast(df), "codclavepartycli", "left_anti")
+        
+        return base_df.select(
+            col("codclavepartycli"),
+            col("codsubsegmento"),
+            round(
+                when(col("mtoprmtrxtarjetacreditosolu3m") * 1.2 <= mto_min_default, mto_min_default)
+                .otherwise(col("mtoprmtrxtarjetacreditosolu3m") * 1.2),
+                0
+            ).alias("mtometa1consumosol"),
+            round(
+                when(mto_bono_factor * col("mtometa1consumosol") >= mto_bono_min, mto_bono_min)
+                .otherwise(mto_bono_factor * col("mtometa1consumosol")),
+                1
+            ).alias("mtobonometa1consumocumplidasol")
+        )
+def _prepare_campania_df(self, base_cliente_df, campania_id, filtro_df, df_des_producto_campania, cod_mes_siguiente, join_meta_df=None):
+        """
+        Prepara el DataFrame final para una campaña específica.
+        - CAMBIO: Reemplaza la lectura repetida de la tabla de descripción por un parámetro.
+        - CAMBIO: Corrige los valores nulos hard-codeados por valores dinámicos.
+        """
+        producto_campania_df = df_des_producto_campania.filter(col("codcampaniavdi") == campania_id)
+        
+        base_df = base_cliente_df.join(broadcast(filtro_df), "codclavepartycli", "inner") \
+            .crossJoin(broadcast(producto_campania_df))
+        
+        if join_meta_df is not None:
+            base_df = base_df.join(join_meta_df, "codclavepartycli", "left")
+        
+        # Selecciona y construye las columnas finales
+        return base_df.select(
+            col("codclavepartycli"),
+            col("tiprolcli"),
+            col("codproductovdi"),
+            col("codcampaniavdi"),
+            lit(cod_mes_siguiente).alias("codmes"),
+            col("codinternocomputacional"),
+            col("codclaveunicocli"),
+            col("desproductovdi"),
+            col("descampaniavdi"),
+            (col("mtometa1consumosol").cast(DecimalType(21, 4)) if "mtometa1consumosol" in base_df.columns else lit(None).cast(DecimalType(21, 4))).alias("mtometa1consumosol"),
+            (col("mtobonometa1consumocumplidasol").cast(DecimalType(21, 4)) if "mtobonometa1consumocumplidasol" in base_df.columns else lit(None).cast(DecimalType(21, 4))).alias("mtobonometa1consumocumplidasol"),
+            lit(None).cast(DecimalType(21, 4)).alias("mtometa2consumosol"),
+            lit(None).cast(DecimalType(21, 4)).alias("mtometa3consumosol"),
+            lit(None).cast(DecimalType(21, 4)).alias("mtobonometa2consumocumplidasol"),
+            lit(None).cast(DecimalType(21, 4)).alias("mtobonometa3consumocumplidasol"),
+            row_number().over(Window.orderBy(rand())).alias("descomentariocampania"), # CAMBIO: Mantenido para lógica aleatoria, aunque no es ideal en producción.
+            lit(None).cast(StringType()).alias("codpilotocontrolvdi"),
+            lit(None).cast(StringType()).alias("despilotocontrolvdi"),
+            lit(None).cast(StringType()).alias("desglosafinalidadpilotocontrol"),
+            lit('S').cast(StringType()).alias("flgclienviocomunicacion"),
+            lit(prm_spark_fecha_rutina).cast("date").alias("fecrutina"),
+            current_timestamp().alias("fecactualizacionregistro"),
+            lit("M").cast(StringType()).alias("tipfrecuenciaregistro"),
+            lit(prm_spark_fecha_rutina).cast("date").alias("fecdia")
+        )
+# --- 1. Parámetros y Variables Dinámicas ---
+# CAMBIO: Se eliminan fechas y periodos hard-codeados, usando funciones dinámicas.
+fec_rutina = datetime.strptime(prm_spark_fecha_rutina, '%Y-%m-%d')
+mes_anterior = fec_rutina.replace(day=1) - timedelta(days=1)
+cod_mes = int(mes_anterior.strftime('%Y%m'))
+cod_mes_siguiente = int(fec_rutina.strftime('%Y%m'))
+fecha_inic_deuda_sbs=fec_rutina.replace(day=1)+relativedelta(months=-4)
+path_base_tc = "catalog_lhcl_prod_bcp.bcp_ddv_vdi_campaniavdi_vu.hm_basecuentatarjetacreditocampaniaconsumovdi"
+path_cuentas_tc = "catalog_lhcl_prod_bcp.bcp_udv_int_vu.m_cuentatarjetacredito"
+
+max_cod_mes_base_tc = get_max_value(path_base_tc, "codmes")
+max_fec_rutina_cuentas_tc = get_max_value(path_cuentas_tc, "fecrutina")
+# --- 2. Lectura de Inputs con Filtros Tempranos ---
+        # CAMBIO: Se aplican filtros en la lectura para optimizar el rendimiento (pushdown).
+base_tc_campania = spark.read.table("catalog_lhcl_prod_bcp.bcp_ddv_vdi_campaniavdi_vu.hm_basecuentatarjetacreditocampaniaconsumovdi") \
+            .filter((col("codmes") == max_cod_mes_base_tc) & (col("flgclipd") == "N"))
+        
+base_tc_campania_ext = spark.read.table("catalog_lhcl_prod_bcp.bcp_ddv_vdi_campaniavdi_vu.hm_basecuentatarjetacreditocampaniaconsumoextensionvdi") \
+    .filter((col("codmes") == max_cod_mes_base_tc) & (col("flgclipd") == "N"))
+
+cuentas_tc = spark.read.table("catalog_lhcl_prod_bcp.bcp_udv_int_vu.m_cuentatarjetacredito").filter((col("codproducto").isin("TCRLY1", "TCRLY2", "TCRLY3")) & (col("fecrutina") == max_fec_rutina_cuentas_tc)).select("codclavecta")
+deudor_sbs = spark.read.table("catalog_lhcl_prod_bcp.bcp_udv_int_vu.h_deudorsbsdetalle").filter((col("fecrutina")>=fecha_inic_deuda_sbs))
+des_producto_campania = spark.read.table("catalog_lhcl_prod_bcp.bcp_ddv_vdi_campaniavdi_vu.md_desproductocampaniavdi")
+
+base_tc_campania.persist(StorageLevel.MEMORY_AND_DISK)
+# --- 3. Lógica de Transformación por Campaña ---
+
+# 3.1. Base Campaña Qore
+cuentas_tc_qore_df = cuentas_tc.filter((col("codproducto").isin("TCRLY1", "TCRLY2", "TCRLY3")) & (col("fecrutina") == max_fec_rutina_cuentas_tc)).select("codclavecta")
+transversal_qore_df = base_tc_campania.filter((col("flgmarcausoprincipaltarjetacredito") == "S") & (col("destipmarcatarjeta") == "VISA") & (~col("codsubsegmento").isin("P1N", "P1E"))) \
+    .join(cuentas_tc_qore_df, "codclavecta", "inner") \
+    .select("codclavepartycli").dropDuplicates(["codclavepartycli"])
+# 3.2. Base Beneficios AMEX
+clientes_1_tc_df = base_tc_campania.groupBy("codclavepartycli").agg(count("*").alias("ctd_tcs")).filter(col("ctd_tcs") == 1).select("codclavepartycli")
+base_beneficios_amex_df = base_tc_campania.filter((col("flgmarcausoprincipaltarjetacredito") == "S") & (col("destipconsumotarjetacreditovdiajustado") == "ACTIVO") & (col("destipmarcatarjeta") == "AMEX") & (col("codsubsegmento").isin("X1N", "X1E", "LEN", "LEE")) & (col("destipbeneficiotarjetacreditopri").isin("PLATINUM", "SIGNATURE"))) \
+    .join(broadcast(clientes_1_tc_df), "codclavepartycli", "inner") \
+    .select("codclavepartycli").dropDuplicates(["codclavepartycli"])
+base_beneficios_amex_df.persist(StorageLevel.MEMORY_ONLY)
+
+# 3.3. Bases PDM (Pérdida de Dominancia)
+# CAMBIO: Se calculan fechas de forma dinámica en lugar de valores fijos.
+vista_actual = _get_deuda_sbs(deudor_sbs, fec_rutina.replace(day=1)+relativedelta(months=-1), fec_rutina.replace(day=1)+relativedelta(months=0,days=-1))
+vista_m1 = _get_deuda_sbs(deudor_sbs, fec_rutina.replace(day=1)+relativedelta(months=-2), fec_rutina.replace(day=1)+relativedelta(months=-1,days=-1))
+vista_m2 = _get_deuda_sbs(deudor_sbs, fec_rutina.replace(day=1)+relativedelta(months=-3), fec_rutina.replace(day=1)+relativedelta(months=-2,days=-1))
+vista_m3 = _get_deuda_sbs(deudor_sbs, fec_rutina.replace(day=1)+relativedelta(months=-4), fec_rutina.replace(day=1)+relativedelta(months=-3,days=-1))
+vistas_deuda = [vista_actual, vista_m1, vista_m2, vista_m3]
+base_pdm_df = base_tc_campania_ext.filter((col("destipconsumotarjetacreditovdiajustado") == "ACTIVO") & (col("flgmarcausoprincipaltarjetacredito") == "S") & (col("ctdmesaperturaprimeratarjetaactiva") > 6))
+
+resultados_pdm_bx_py = _get_resultados_pdm(base_pdm_df, vistas_deuda, ["X1N", "X1E", "Q1N", "Q1E"], "VISA", "02")
+base_pdm_bx_py_df = base_tc_campania.filter((col("flgmarcausoprincipaltarjetacredito") == "S")).join(resultados_pdm_bx_py, "codclavepartycli", "inner").join(broadcast(base_beneficios_amex_df), "codclavepartycli", "left_anti").select("codclavepartycli").dropDuplicates(["codclavepartycli"])
+
+resultados_pdm_cons = _get_resultados_pdm(base_pdm_df, vistas_deuda, ["M1N", "M1E"], "VISA")
+base_pdm_cons_df = base_tc_campania.filter((col("flgmarcausoprincipaltarjetacredito") == "S")).join(resultados_pdm_cons, "codclavepartycli", "inner").select("codclavepartycli").dropDuplicates(["codclavepartycli"])
+
+resultados_pdm_enalta = _get_resultados_pdm(base_pdm_df, vistas_deuda, ["LEN", "LEE"], "VISA")
+base_pdm_enalta_df = base_tc_campania.filter((col("flgmarcausoprincipaltarjetacredito") == "S")).join(resultados_pdm_enalta, "codclavepartycli", "inner").join(broadcast(base_beneficios_amex_df), "codclavepartycli", "left_anti").select("codclavepartycli").dropDuplicates(["codclavepartycli"])
+# 3.4. Bases Bonometa
+base_bonometa_df = base_tc_campania.filter((col("flgmarcausoprincipaltarjetacredito") == "S") & (col("destipmarcatarjeta") == "VISA") & (col("ctdmesaperturaprimeratarjetaactiva") > 3))
+
+base_bonometa_cons_py_df = _get_base_bonometa(base_bonometa_df, ["M1N", "M1E", "Q1N", "Q1E"], 100, 0.1, 100, 3500, [base_pdm_bx_py_df, base_pdm_cons_df])
+base_bonometa_bx_nl_df = _get_base_bonometa(base_bonometa_df, ["X1N", "X1E", "LEN", "LEE"], 150, 0.15, 150, 4500, [base_beneficios_amex_df, base_pdm_bx_py_df, base_pdm_enalta_df])
+
+base_beneficios_amex_df.unpersist()
+base_tc_campania.unpersist()
+# --- 4. Generación y Unión de Campañas ---
+# CAMBIO: Se centraliza la creación de cada DataFrame de campaña en el método _prepare_campania_df.
+df_campania_qore = _prepare_campania_df(base_tc_campania_ext, "TCC0042", transversal_qore_df, des_producto_campania, cod_mes_siguiente)
+df_campania_amex = _prepare_campania_df(base_tc_campania, "TCC0055", base_beneficios_amex_df, des_producto_campania, cod_mes_siguiente)
+df_campania_pdm_bx_py = _prepare_campania_df(base_tc_campania_ext, "TCC0079", base_pdm_bx_py_df, des_producto_campania, cod_mes_siguiente)
+df_campania_pdm_cons = _prepare_campania_df(base_tc_campania_ext, "TCC0101", base_pdm_cons_df, des_producto_campania, cod_mes_siguiente)
+df_campania_pdm_enalta = _prepare_campania_df(base_tc_campania_ext, "TCC0033", base_pdm_enalta_df, des_producto_campania, cod_mes_siguiente)
+df_campania_bonometa_cons_py = _prepare_campania_df(base_tc_campania_ext, "TCC0038", base_bonometa_cons_py_df, des_producto_campania, cod_mes_siguiente, base_bonometa_cons_py_df)
+df_campania_bonometa_bx_nl = _prepare_campania_df(base_tc_campania_ext, "TCC0039", base_bonometa_bx_nl_df, des_producto_campania, cod_mes_siguiente, base_bonometa_bx_nl_df)
+
+df_campania_final = df_campania_qore.unionAll(df_campania_amex) \
+    .unionAll(df_campania_pdm_bx_py).unionAll(df_campania_pdm_cons) \
+    .unionAll(df_campania_pdm_enalta).unionAll(df_campania_bonometa_cons_py) \
+    .unionAll(df_campania_bonometa_bx_nl)
+# --- 5. Escritura de Resultados ---
+# Insertar en la tabla destino
+df_campania_final.write \
+    .mode("append") \
+    .insertInto("catalog_lhcl_prod_bcp.bcp_edv_growdigtc_001.hd_clientetarjetacreditocampaniaconsumovdi")
+
+        
+```
