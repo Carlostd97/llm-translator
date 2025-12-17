@@ -234,6 +234,11 @@ data/
 agente_experimentation_ops/
 my-english-teacher/
 
+# Test files with secrets (should not be committed)
+src/test.py
+src/testntbk.ipynb
+src/app.yaml
+
 # IDE and editor files
 *.swp
 *.swo
