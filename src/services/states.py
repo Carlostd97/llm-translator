@@ -31,6 +31,12 @@ class TranslationState(TypedDict):
     pyspark_code: Optional[str]
     archetype_code: Optional[str]
 
+    # Structured outputs from AI agents (Pydantic models)
+    complexity_structured_output: Optional[Any]
+    sql_structured_output: Optional[Any]
+    pyspark_structured_output: Optional[Any]
+    archetype_structured_output: Optional[Any]
+
     # Control flow
     dialog_state: Literal[
         "initial", "complexity_analysis", "sql_optimization", "pyspark_translation", "archetype_alignment"

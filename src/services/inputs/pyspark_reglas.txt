@@ -10,20 +10,24 @@
 - Si el nombre **no** comienza con `catalog_lhcl_prod_bcp.`, antepón ese prefijo para indicar el *schema* correcto.
 
 ## 2. Filtrado de periodos
-- **Evita** valores hard‑codeados (fechas, meses, semanas).  
-- Implementa y reutiliza la función `get_max_codmes` del código ejemplo para generar variables con el máximo periodo disponible en cada tabla procesada.
+- **Evita** valores hard‑codeados (fechas, meses, semanas).
+- Define **parámetros al inicio del script** para periodos y fechas que se usarán repetidamente.
+- Usa `datetime` y `relativedelta` para cálculos dinámicos de fechas.
 
 ```python
-# Definimos la función para obtener el máximo codmes de una tabla
-def get_max_codmes(table_path,period_col):
-    return spark.read.table(table_path).select(F.max(period_col)).first()[0]
+from datetime import datetime, timedelta
+from dateutil.relativedelta import relativedelta
 
-# Obtenemos los valores máximos de codmes que se usarán repetidamente
-max_codmes_perfil_rubro = get_max_codmes("catalog_lhcl_prod_bcp.bcp_ddv_dyaanlytc_an_coeaam_vu.hm_perfilpersonarubrocomercial","codmes")
-max_codmes_variables = get_max_codmes("catalog_lhcl_prod_bcp.bcp_ddv_segmentos_consumo_vu.hm_variableclientebancapersona","codmes")
-max_codmes_prospectos = get_max_codmes("catalog_lhcl_prod_bcp.bcp_ddv_vdi_campaniavdi_vu.HM_PROSPECTOCLIENTESEGUROCAMPANIAEXTENSIONVDI","codmes")
-max_codmes_score_vida = get_max_codmes("catalog_lhcl_prod_bcp.bcp_ddv_seg_modvinteligente_vu.hm_scorepropensioncomprasegurovidadevolucion","codmes")
-max_codmes_score_salud = get_max_codmes("catalog_lhcl_prod_bcp.bcp_ddv_seg_modvinteligente_vu.hm_scorepropensioncomprasegurosossalud","codmes")
+# Parámetros de fecha al inicio del script
+fec_rutina = datetime.today()
+mes_anterior = (fec_rutina.replace(day=1) - timedelta(days=1))
+codmes_actual = int(fec_rutina.strftime('%Y%m'))
+codmes_anterior = int(mes_anterior.strftime('%Y%m'))
+fecha_inic_deuda_sbs = fec_rutina.replace(day=1) + relativedelta(months=-4)
+
+# Usa estos parámetros en los filtros de lectura
+df = spark.read.table("catalog_lhcl_prod_bcp.schema.table") \
+    .filter(col("codmes") == codmes_actual)
 ```
 ## 3. Inserciones
 - Usa `DataFrame.insertInto(<table>)` cuando la tabla ya existe.
@@ -54,15 +58,48 @@ df.Distinct()
 df.dropDuplicates(subset=['CODINTERNOCOMPUTACIONAL'])
 ```
 
-## 6. Gestión de DataFrames
+## 6. Joins con columnas compartidas
+- **Siempre** asigna alias a los DataFrames antes del join si comparten nombres de columnas.
+- Usa columnas **calificadas con alias** en condiciones de join y selects: `col("alias.columna")`.
+- **Evita** `on="columna"` si la columna existe en ambos DataFrames; usa condiciones explícitas.
+- **Evita** `df["columna"]` en joins porque no califica el alias y genera ambigüedad.
+- En selects y groupBy, **especifica el alias** de cada columna.
+
+```python
+# ❌ Mala práctica - ambigüedad en joins
+df_result = trans_df.join(cuenta_df, on="codclavecta", how="inner") \
+    .select("codclavecta", "tipcargoabono")  # ¿De qué DF viene cada columna?
+
+# ✅ Buena práctica - alias explícitos
+trans = trans_df.alias("trans")
+cuenta = cuenta_df.filter(col("tipdoc") == "FF").alias("cuenta")
+contrato = contrato_df.alias("contrato")
+
+df_result = trans.join(
+    cuenta,
+    col("trans.codclavecta") == col("cuenta.codclavecta"),
+    "inner"
+).join(
+    contrato,
+    col("cuenta.codclavepartyclicomprador") == col("contrato.codclavepartyclicomprador"),
+    "inner"
+).select(
+    col("trans.codclavecta"),
+    col("trans.tipcargoabono"),
+    col("cuenta.tipdoc"),
+    col("contrato.codcontrato")
+)
+```
+
+## 7. Gestión de DataFrames
 - Evita crear cadenas largas de DataFrames intermedios.
 - Encadena transformaciones lógicamente y nombra los DataFrames reutilizables.
 
-## 7. Lectura y filtrado de grandes volúmenes
+## 8. Lectura y filtrado de grandes volúmenes
 - Aplica filtros de filas (`filter`, `where`) **y** de columnas (`select`) lo antes posible.
 - Aprovecha particiones (fechas, `codapp`, etc.).
 
-## 8. Persistencia en memoria/disk
+## 9. Persistencia en memoria/disk
 1. **Primera opción:** no usar `persist()` / `cache()` salvo necesidad probada.  
 2. Si mejora el rendimiento y el DF se reutiliza, persiste:
 
@@ -73,10 +110,10 @@ df.persist(StorageLevel.MEMORY_AND_DISK)      # propósito general
 
 3. Libera cuando no se necesite: `df.unpersist()`.
 
-## 9. Acciones después de persistir
+## 10. Acciones después de persistir
 - Evita `count()` inmediato; solo ejecuta acciones indispensables.
 
-## 10. Evita acciones no paralelizables
+## 11. Evita acciones no paralelizables
 *Nunca* uses `collect()`. Emplea alternativas paralelas:
 
 ```python
@@ -87,7 +124,7 @@ max_val = df.agg(F.max("period")).collect()[0][0]
 max_val = df.selectExpr("max(period) as max_period").first().max_period
 ```
 
-## 11. Joins eficientes
+## 12. Joins eficientes
 - Realiza `JOIN` primero con las tablas pequeñas y filtradas.
 - No repitas joins sobre la misma tabla.
 - Aplica `broadcast()` a la tabla pequeña:
@@ -96,7 +133,7 @@ max_val = df.selectExpr("max(period) as max_period").first().max_period
 df_large.join(broadcast(df_small), "key", "left")
 ```
 
-## 12. No uses `rdd.flatMap` para listar valores
+## 13. No uses `rdd.flatMap` para listar valores
 ```python
 # ❌
 vals = df.select("col").rdd.flatMap(lambda x: x).collect()
@@ -113,7 +150,9 @@ vals = df.agg(F.collect_list("col").alias("vals")).first().vals
 |-------------------|----------------------|
 | `withColumn()` | `select` con alias |
 | `DISTINCT()` | `dropDuplicates(subset)` |
-| Hard‑code de fechas | `get_max_codmes()` |
+| Hard‑code de fechas | Parámetros dinámicos al inicio del script |
+| Joins sin alias en columnas compartidas | Alias explícitos + `col("alias.columna")` |
+| `on="columna"` con columnas compartidas | Condiciones explícitas con alias |
 | Cadena de DataFrames temporales | Transformaciones encadenadas |
 | `cache()` sin justificación | `persist()` + `unpersist()` cuando aplique |
 | `count()` / `collect()` | Métodos paralelos (`first`, agregaciones) |

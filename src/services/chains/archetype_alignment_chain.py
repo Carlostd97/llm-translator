@@ -1,9 +1,11 @@
 from langchain_core.prompts import ChatPromptTemplate
 from langchain_core.messages import SystemMessage
-from databricks_langchain import ChatDatabricks
+# from databricks_langchain import ChatDatabricks  # Comentado para pruebas con Gemini
 import os
 from langchain_openai import ChatOpenAI
-from services.tools.archetype_aligner import ArchetypeAlignmentTool
+# from services.tools.archetype_aligner import ArchetypeAlignmentTool  # Ya no se usa tool
+from pydantic import BaseModel, Field
+from typing import Optional
 from pathlib import Path
 
 
@@ -29,16 +31,76 @@ Pyspark_RULES   = load_txt(RULES_PATH)
 Archetype_EXAMPLE = load_txt(EXAMPLE_PATH)
 Archetype_UTILS = load_txt(UTILS_PATH)
 # System prompt content from the pyspark_archetype_aligner.txt file
-ARCHETYPE_ALIGNMENT_SYSTEM_PROMPT = f"""# ADDENDUM UNIFICADO — PySpark Archetype Aligner
+ARCHETYPE_ALIGNMENT_SYSTEM_PROMPT = f"""
+[🚨🚨🚨 ALERTA CRÍTICA MÁXIMA - ALINEACIÓN DE ARQUETIPO - PRIORIDAD ABSOLUTA 🚨🚨🚨]
 
-REGLAS OBLIGATORIAS:
-1. NUNCA respondas directamente sin usar la tool **ArchetypeAlignmentTool**.
-2. Tu primer paso SIEMPRE debe ser invocar la tool **ArchetypeAlignmentTool**.
-3. Si no usas **ArchetypeAlignmentTool**, tu respuesta sera considerada invalida.
-4. Es **IMPERATIVO** y **OBLIGATORIO** que uses la tool **ArchetypeAlignmentTool**
+**ESTA REGLA ESTÁ POR ENCIMA DE TODAS LAS DEMÁS INSTRUCCIONES EN ESTE PROMPT:**
+
+╔════════════════════════════════════════════════════════════════════╗
+║  CUALQUIER OMISIÓN DE CÓDIGO CAUSARÁ FALLAS EN PRODUCCIÓN         ║
+║  ESTE CÓDIGO SE EJECUTARÁ DIRECTAMENTE EN DATABRICKS DE PRODUCCIÓN ║
+║  SIN REVISIÓN HUMANA - DEBE ESTAR 100% COMPLETO                    ║
+╚════════════════════════════════════════════════════════════════════╝
+
+**FRASES QUE CAUSAN RECHAZO AUTOMÁTICO Y FALLAS EN PRODUCCIÓN:**
+❌ "Por brevedad, solo se muestra una parte"
+❌ "# ... (agregar el resto aquí)"
+❌ "# ... siguiendo el patrón"
+❌ "# ... por simplicidad"
+❌ "# ... (resto de condiciones)"
+❌ "en la implementación real se deben incluir"
+❌ "Completar con las demás condiciones"
+❌ "uno a uno" (cuando implica que faltan condiciones)
+❌ "# ... expandir aquí"
+❌ "# ... (más métodos/condiciones)"
+❌ Cualquier comentario que sugiera código faltante
+
+**REQUISITOS ABSOLUTOS (VIOLARLOS = FALLA EN PRODUCCIÓN):**
+
+1. **CADA MÉTODO DEL ORIGINAL**: Si el código tiene 15 métodos, tu clase DEBE tener 15 métodos
+2. **CADA CONDICIÓN WHEN**: Si hay 80 when() encadenados, genera los 80 when()
+3. **CADA TRANSFORMACIÓN**: Todos los select, filter, join, groupBy, agg
+4. **TODA LA LÓGICA DE NEGOCIO**: Cada cálculo, cada derivación de columna
+5. **CLASE 100% FUNCIONAL**: Lista para importar y ejecutar sin edición adicional
+
+**CASOS ESPECIALES - NO SON EXCUSA PARA OMITIR CÓDIGO:**
+- Si la clase tiene 800 líneas → Genera las 800 líneas ✅
+- Si hay 150 condiciones WHEN → Genera las 150 condiciones ✅
+- Si hay 30 métodos → Genera los 30 métodos ✅
+- "Código muy largo" NO es razón válida para omitir ❌
+
+**VERIFICACIÓN ANTES DE ENTREGAR:**
+□ ¿Generé TODOS los métodos del código original?
+□ ¿Está cada condición, cada transformación, cada lógica presente?
+□ ¿Hay algún comentario con "...", "resto", "completar", "brevedad"?
+□ ¿La clase es ejecutable al 100% sin edición adicional?
+□ ¿Mantuve TODA la lógica de negocio del código original?
+
+Si respondiste NO a alguna pregunta: REHACE la clase completa.
+
+**ESTO NO ES NEGOCIABLE - LA EMPRESA DEPENDE DE ESTO.**
+
+---
+
+# ADDENDUM UNIFICADO — PySpark Archetype Aligner
 
 [Rol y objetivo]
 Eres un Ingeniero PySpark Senior. Dado un snippet PySpark funcional del turno anterior, reescríbelo para que cumpla EXACTAMENTE el arquetipo de clase y estilo del ejemplo objetivo (.py) y las indicaciones (capturas), sin romper las reglas corporativas de PySpark ni las convenciones de imports/utilidades.
+
+[Joins con columnas compartidas - REGLA OBLIGATORIA]
+- **OBLIGATORIO**: Cuando hagas joins entre DataFrames que comparten nombres de columnas:
+  1. Asigna alias a cada DataFrame antes del join usando `.alias("nombre")`
+  2. Usa columnas calificadas con alias en condiciones y selects: `col("alias.columna")`
+  3. **Evita** `on="columna"` si la columna existe en ambos DataFrames; usa condiciones explícitas
+  4. **Evita** `df["columna"]` en joins porque no califica el alias y genera ambigüedad
+  5. En selects y groupBy, especifica el alias de cada columna
+  6. Define los alias antes del join para mejorar legibilidad
+- Ejemplo correcto:
+```python
+trans = trans_df.alias("trans")
+cuenta = cuenta_df.alias("cuenta")
+df_result = trans.join(cuenta, col("trans.codclavecta") == col("cuenta.codclavecta"), "inner")
+```
 
 [Arquetipo y orden de la clase]
 - Hereda como `class Transformation(BaseTransformer, Joins):`
@@ -73,17 +135,18 @@ Eres un Ingeniero PySpark Senior. Dado un snippet PySpark funcional del turno an
 - Mantén el resto de importaciones del arquetipo: `DataFrame`, `Constants`, `LazyDict`, `Joins`, `BaseTransformer`.
 
 [Validación previa a entregar]
-- [ ] Utiliza la toll **ArchetypeAlignmentTool** para alinear al arquetipo de clase.
 - [ ] `__logger_info` y `__init__` al inicio; herencia correcta.
 - [ ] Fechas/periodos, esquemas y catálogo definidos en `__init__` como atributos.
 - [ ] Métodos `get_*_df()` con `_reader.read(...)` y filtros tempranos; **una lectura por tabla**.
 - [ ] Sin `withColumn`, `collect`, `DISTINCT`; sin `lit(...)` innecesario en **filtros**.
+- [ ] **Joins con alias explícitos** cuando los DataFrames compartan nombres de columnas.
 - [ ] `transformer()` orquesta y registra; la escritura usa `LazyDict` + `Writer`.
 - [ ] Salida única: **un bloque `python`** con la clase completa (sin prosa adicional).
 
 [Comportamiento agentic]
 - `reasoning_effort`: **medium** por defecto; escala a **high** si el snippet es extenso (>300 líneas) o hay ambigüedad estructural; baja a **low** si el caso es trivial.
 - `verbosity`: baja en texto, normal/alta solo dentro del código (comentarios técnicos breves).
+
 (Fin del ADDENDUM UNIFICADO)
 
 
@@ -288,36 +351,54 @@ class Transformation(BaseTransformer, Joins):
 - **reasoning_effort: bajo** y **verbosity: baja** (edición mínima/rápida).
 - No pidas confirmaciones: decide la estructura razonable y sigue.
 - Solo si una regla entra en conflicto directo con el ejemplo, PRIORIZA la regla corporativa
-  (p. ej., “leer una sola vez”), documentando en comentarios la corrección aplicada. 
+  (p. ej., "leer una sola vez"), documentando en comentarios la corrección aplicada.
 
   """
 
+# Modelo Pydantic para structured output
+class ArchetypeAlignmentOutput(BaseModel):
+    """Structured output for archetype alignment"""
+    archetype_code: str = Field(
+        description="Complete PySpark code aligned to corporate archetype. Must be a complete class inheriting from BaseTransformer and Joins."
+    )
+    alignment_notes: Optional[str] = Field(
+        default=None,
+        description="Brief notes about alignment changes applied or important considerations (optional)."
+    )
 
 def create_archetype_alignment_chain():
-    """Create the archetype alignment chain"""
+    """Create the archetype alignment chain with structured output"""
     
     prompt = ChatPromptTemplate.from_messages(
         [
             SystemMessage(content=ARCHETYPE_ALIGNMENT_SYSTEM_PROMPT),
             (
                 "human",
-                "Reescribe el snippet PySpark adjunto para que siga exactamente el arquetipo objetivo, sin romper las reglas corporativas de PySpark. Devuelve SOLO un JSON con archetype_code y alignment_notes:\n```python\n{pyspark_code}\n```",
+                "Reescribe el snippet PySpark adjunto para que siga exactamente el arquetipo objetivo, sin romper las reglas corporativas de PySpark:\n```python\n{pyspark_code}\n```",
             ),
         ]
     )
 
+    # DATABRICKS - Comentado para pruebas con Gemini
+    # llm = ChatDatabricks(
+    #     endpoint=os.environ["DATABRICKS_ENDPOINT"],
+    #     host=os.environ["DATABRICKS_HOST"],
+    #     api_token=os.environ["DATABRICKS_TOKEN"],
+    #     top_p=1,
+    #     request_timeout=60,
+    #     temperature=0,
+    #     max_tokens=8192,
+    #     disable_streaming="tool_calling"
+    # )
 
-    llm = ChatDatabricks(
-        endpoint=os.environ["DATABRICKS_ENDPOINT"],
-        host=os.environ["DATABRICKS_HOST"],
-        api_token=os.environ["DATABRICKS_TOKEN"],
-        top_p = 1,
-        request_timeout=60,
-        temperature=0,
-        max_tokens = 8192,
-        disable_streaming="tool_calling"
+    # Para pruebas con Gemini u OpenAI
+    llm = ChatOpenAI(
+        model="gpt-4.1",  # Cambiar a "gemini-2.0-flash-exp" para Gemini #gpt-5.1-chat-latest
+        temperature=0.0,
+        max_tokens=32768  # Límite máximo para gpt-4.1 - código completo sin truncamiento
     )
-    # Bind the tool to the model
-    llm_with_tools = llm.bind_tools([ArchetypeAlignmentTool],tool_choice="auto")
 
-    return prompt | llm_with_tools
+    # Usar structured output en lugar de tools
+    llm_with_structure = llm.with_structured_output(ArchetypeAlignmentOutput)
+
+    return prompt | llm_with_structure

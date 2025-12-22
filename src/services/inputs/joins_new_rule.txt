@@ -1,0 +1,37 @@
+Siempre que hagas joins entre DataFrames que comparten nombres de columnas, debes:
+1.	Asignar alias a cada DataFrame antes del join 
+df1 = df1.alias("a")
+df2 = df2.alias("b")
+
+2.	Usar columnas calificadas con alias en condiciones y selects 
+col("a.columna"), col("b.columna")
+
+3.	Evitar on="columna" si la columna existe en ambos DataFrames
+Usa condiciones explícitas:
+df1.join(df2, col("a.id") == col("b.id"), "inner")
+
+4.	Evitar df["columna"] en joins
+Porque no califica el alias y genera ambigüedad.
+
+5.	En selects y groupBy, especifica el alias 
+df.select(col("a.id"), col("b.name"))
+
+6.	Mejora sugerida (legibilidad)
+Define los alias antes del join, especialmente si aplicas filtros o transformaciones. Esto hace el código más limpio y fácil de mantener.
+Ejemplo
+trans = trans_df.alias("trans")
+cuenta = cuenta_df.filter(col("tipdoc") == "FF").alias("cuenta")
+contrato = contrato_df.alias("contrato")
+
+df_final = trans.join(
+    cuenta,
+    col("trans.codclavecta") == col("cuenta.codclavecta"),
+    "inner"
+).join(
+    contrato,
+    col("cuenta.codclavepartyclicomprador") == col("contrato.codclavepartyclicomprador"),
+    "inner"
+).select(
+            col("trans.codclavecta"),
+            col("trans.tipcargoabono")
+        )

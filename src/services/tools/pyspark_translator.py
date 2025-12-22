@@ -5,7 +5,7 @@ from loguru import logger
 import re
 
 from services.states import TranslationState
-from utils.graph_utils import get_last_tool_id_and_args, add_tool_message_to_state
+# from utils.graph_utils import get_last_tool_id_and_args, add_tool_message_to_state  # Ya no se usa con structured outputs
 
 
 class PySparkTranslationTool(BaseModel):
@@ -66,30 +66,36 @@ def format_pyspark_translation_to_message(translation_data: Dict[str, Any]) -> s
 
 
 def process_pyspark_translation_node(state: TranslationState) -> Dict[str, Any]:
-    """Process PySpark translation following the LangGraph pattern"""
+    """Process PySpark translation with structured output"""
     logger.info("Processing PySpark translation")
-    
+
     try:
-        # Extract tool call data using utility function
-        tool_call_id, translation_data = get_last_tool_id_and_args(state)
-        
+        # Extract structured output from state (Pydantic object)
+        structured_output = state.get("pyspark_structured_output")
+
+        if not structured_output:
+            raise ValueError("No structured output found in state")
+
+        # Extract data from Pydantic model
+        raw_pyspark = structured_output.pyspark_code
+        translation_notes = structured_output.translation_notes or "No translation notes provided"
+
         # Extract and clean the PySpark code
-        raw_pyspark = translation_data.get("pyspark_code", "")
         cleaned_pyspark = extract_pyspark_from_response(raw_pyspark)
-        translation_data["pyspark_code"] = cleaned_pyspark
-        
-        # Add tool message confirmation to state
-        state = add_tool_message_to_state(
-            state, tool_call_id, "PySpark translation completed successfully."
-        )
-        
+
+        # Prepare data dict for formatting
+        translation_data = {
+            "pyspark_code": cleaned_pyspark,
+            "translation_notes": translation_notes
+        }
+
         # Format translation results for user display
         formatted_message = format_pyspark_translation_to_message(translation_data)
-        
+
         # Add formatted AI message to conversation
         current_messages = state.get("messages", [])
         current_messages.append(AIMessage(content=formatted_message))
-        
+
         logger.info(f"Formatted PySpark translation message: {formatted_message}")
         # Prepare final result
         final_result = {
@@ -98,10 +104,10 @@ def process_pyspark_translation_node(state: TranslationState) -> Dict[str, Any]:
             "complexity_evaluation": state.get("complexity_evaluation", {}),
             "optimized_sql": state.get("optimized_sql"),
             "pyspark_code": cleaned_pyspark,
-            "translation_notes": translation_data.get("translation_notes", ""),
+            "translation_notes": translation_notes,
             "user_email": state.get("user_email")
         }
-        
+
         # Update state to route to archetype alignment
         state.update({
             "messages": current_messages,
@@ -112,15 +118,21 @@ def process_pyspark_translation_node(state: TranslationState) -> Dict[str, Any]:
             "final_result": final_result,
             "processing_metadata": {
                 **state.get("processing_metadata", {}),
-                "translation_notes": translation_data.get("translation_notes", "")
+                "translation_notes": translation_notes
             }
         })
-        
+
         return state
-        
+
     except Exception as e:
         logger.error(f"Error processing PySpark translation: {e}")
-        tool_call_id, _ = get_last_tool_id_and_args(state)
-        return add_tool_message_to_state(
-            state, tool_call_id, f"Error processing PySpark translation: {str(e)}"
+        current_messages = state.get("messages", [])
+        current_messages.append(
+            AIMessage(content=f"❌ Error procesando traducción PySpark: {str(e)}")
         )
+        state.update({
+            "messages": current_messages,
+            "current_step": "error",
+            "error_message": str(e)
+        })
+        return state

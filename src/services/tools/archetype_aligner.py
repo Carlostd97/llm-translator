@@ -5,7 +5,7 @@ from loguru import logger
 import re
 
 from services.states import TranslationState
-from utils.graph_utils import get_last_tool_id_and_args, add_tool_message_to_state
+# from utils.graph_utils import get_last_tool_id_and_args, add_tool_message_to_state  # Ya no se usa con structured outputs
 
 
 class ArchetypeAlignmentTool(BaseModel):
@@ -61,30 +61,36 @@ def format_archetype_alignment_to_message(data: Dict[str, Any]) -> str:
 
 
 def process_archetype_alignment_node(state: TranslationState) -> Dict[str, Any]:
-    """Process archetype alignment following the LangGraph pattern"""
+    """Process archetype alignment with structured output"""
     logger.info("Processing archetype alignment")
-    
+
     try:
-        # Extract tool call data using utility function
-        tool_call_id, alignment_data = get_last_tool_id_and_args(state)
-        
+        # Extract structured output from state (Pydantic object)
+        structured_output = state.get("archetype_structured_output")
+
+        if not structured_output:
+            raise ValueError("No structured output found in state")
+
+        # Extract data from Pydantic model
+        raw_archetype = structured_output.archetype_code
+        alignment_notes = structured_output.alignment_notes or "No alignment notes provided"
+
         # Extract and clean the archetype code
-        raw_archetype = alignment_data.get("archetype_code", "")
         cleaned_archetype = extract_archetype_from_response(raw_archetype)
-        alignment_data["archetype_code"] = cleaned_archetype
-        
-        # Add tool message confirmation to state
-        state = add_tool_message_to_state(
-            state, tool_call_id, "Archetype alignment completed successfully."
-        )
-        
+
+        # Prepare data dict for formatting
+        alignment_data = {
+            "archetype_code": cleaned_archetype,
+            "alignment_notes": alignment_notes
+        }
+
         # Format alignment results for user display (without code)
         formatted_message = format_archetype_alignment_to_message(alignment_data)
-        
+
         # Add formatted AI message to conversation
         current_messages = state.get("messages", [])
         current_messages.append(AIMessage(content=formatted_message))
-        
+
         # Prepare final result with archetype_code included
         final_result = {
             "original_code": state.get("file_content", ""),
@@ -96,7 +102,7 @@ def process_archetype_alignment_node(state: TranslationState) -> Dict[str, Any]:
             "archetype_code": cleaned_archetype,
             "user_email": state.get("user_email")
         }
-        
+
         # Update state with final results
         state.update({
             "messages": current_messages,
@@ -107,15 +113,21 @@ def process_archetype_alignment_node(state: TranslationState) -> Dict[str, Any]:
             "final_result": final_result,
             "processing_metadata": {
                 **state.get("processing_metadata", {}),
-                "alignment_notes": alignment_data.get("alignment_notes", "")
+                "alignment_notes": alignment_notes
             }
         })
-        
+
         return state
-        
+
     except Exception as e:
         logger.error(f"Error processing archetype alignment: {e}")
-        tool_call_id, _ = get_last_tool_id_and_args(state)
-        return add_tool_message_to_state(
-            state, tool_call_id, f"Error processing archetype alignment: {str(e)}"
+        current_messages = state.get("messages", [])
+        current_messages.append(
+            AIMessage(content=f"❌ Error procesando alineación al arquetipo: {str(e)}")
         )
+        state.update({
+            "messages": current_messages,
+            "current_step": "error",
+            "error_message": str(e)
+        })
+        return state

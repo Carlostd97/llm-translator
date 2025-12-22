@@ -209,33 +209,51 @@ class Transformation(BaseTransformer, Joins):
     def build_clientes_perfil(cliente_df: DataFrame, jerarquia_df: DataFrame) -> DataFrame:
         """
         Construye el perfil de clientes filtrado y ajusta la banca internacional.
+        Aplica alias explícitos para joins con columnas compartidas (codmes, codsector).
         """
-        return cliente_df.join(
-            jerarquia_df, on=["codmes", "codsector"], how="inner"
+        # Aplicar alias explícitos en joins con columnas compartidas
+        cliente = cliente_df.alias("cliente")
+        jerarquia = jerarquia_df.alias("jerarquia")
+
+        return cliente.join(
+            jerarquia,
+            (col("cliente.codmes") == col("jerarquia.codmes")) &
+            (col("cliente.codsector") == col("jerarquia.codsector")),
+            "inner"
         ).select(
-            when(col("desbcasectoristaajustado") == "INTERNACIONAL", "CORPORATIVA")
-            .otherwise(col("desbcasectoristaajustado")).alias("desbcasectoristaajustado"),
-            col("codclavepartycli"),
-            trim(col("codinternocomputacional")).alias("codinternocomputacional"),
-            col("destipclasifriesgobcp"),
-            col("codsubsegmento"),
+            when(col("cliente.desbcasectoristaajustado") == "INTERNACIONAL", "CORPORATIVA")
+            .otherwise(col("cliente.desbcasectoristaajustado")).alias("desbcasectoristaajustado"),
+            col("cliente.codclavepartycli"),
+            trim(col("cliente.codinternocomputacional")).alias("codinternocomputacional"),
+            col("cliente.destipclasifriesgobcp"),
+            col("cliente.codsubsegmento"),
         )
 
     @staticmethod
     def build_saving_univ(trans_df: DataFrame, cuentas_df: DataFrame, clientes_perfil_df: DataFrame) -> DataFrame:
         """
         Universo base de transacciones Saving con join a cuentas y perfil de clientes.
+        Aplica alias explícitos para joins con columnas compartidas.
         """
-        return trans_df.join(
-            cuentas_df, "codclavecta", "inner"
+        # Aplicar alias explícitos en joins con columnas compartidas
+        trans = trans_df.alias("trans")
+        cuentas = cuentas_df.alias("cuentas")
+        clientes_perfil = clientes_perfil_df.alias("perfil")
+
+        return trans.join(
+            cuentas,
+            col("trans.codclavecta") == col("cuentas.codclavecta"),
+            "inner"
         ).join(
-            clientes_perfil_df, "codclavepartycli", "inner"
+            clientes_perfil,
+            col("cuentas.codclavepartycli") == col("perfil.codclavepartycli"),
+            "inner"
         ).select(
-            col("codinternocomputacional"),
-            col("codopetrx"),
-            col("destrx"),
-            col("mtotrx"),
-            col("codmoneda"),
+            col("perfil.codinternocomputacional"),
+            col("trans.codopetrx"),
+            col("trans.destrx"),
+            col("trans.mtotrx"),
+            col("trans.codmoneda"),
         )
 
     @staticmethod
@@ -325,19 +343,24 @@ class Transformation(BaseTransformer, Joins):
     def aggregate_saving(df_in: DataFrame, df_tipo_cambio: DataFrame, tipo: str) -> DataFrame:
         """
         Agrega por codinternocomputacional y codindicador con conversión a SOL.
+        Aplica alias explícitos para joins con columnas compartidas.
         """
+        # Aplicar alias explícitos en joins con columnas compartidas
+        df_datos = df_in.alias("datos")
+        df_tc = df_tipo_cambio.alias("tc")
+
         monto_expr = spark_sum(
-            when(col("codmoneda") == "0001", col("mtotrx"))
-            .otherwise(col("mtotrx") * col("mtocambiomonedaorigenmonedadestino"))
+            when(col("datos.codmoneda") == "0001", col("datos.mtotrx"))
+            .otherwise(col("datos.mtotrx") * col("tc.mtocambiomonedaorigenmonedadestino"))
         )
 
-        return df_in.join(
-            broadcast(df_tipo_cambio),
-            on=(df_in["codmoneda"] == df_tipo_cambio["codmonedaorigen"]),
-            how="left",
+        return df_datos.join(
+            broadcast(df_tc),
+            col("datos.codmoneda") == col("tc.codmonedaorigen"),
+            "left"
         ).groupBy(
-            col("codinternocomputacional"),
-            col("codindicador"),
+            col("datos.codinternocomputacional"),
+            col("datos.codindicador"),
         ).agg(
             count(lit(1)).alias("numoper"),
             monto_expr.alias("monto"),
@@ -352,23 +375,28 @@ class Transformation(BaseTransformer, Joins):
     def build_final(self, df_saving: DataFrame, df_clientes_perfil: DataFrame) -> DataFrame:
         """
         Composición final con columnas tipificadas y metadatos de ejecución.
+        Aplica alias explícitos para joins con columnas compartidas.
         """
-        return df_saving.join(
-            df_clientes_perfil,
-            on="codinternocomputacional",
-            how="left",
+        # Aplicar alias explícitos en joins con columnas compartidas
+        saving = df_saving.alias("saving")
+        perfil = df_clientes_perfil.alias("perfil")
+
+        return saving.join(
+            perfil,
+            col("saving.codinternocomputacional") == col("perfil.codinternocomputacional"),
+            "left"
         ).select(
             lit(None).cast("string").alias("codclavecic"),
-            col("destipclasifriesgobcp").alias("clasriesgosbs"),
-            col("codsubsegmento").alias("codsegmento"),
-            col("desbcasectoristaajustado").alias("banca"),
+            col("perfil.destipclasifriesgobcp").alias("clasriesgosbs"),
+            col("perfil.codsubsegmento").alias("codsegmento"),
+            col("perfil.desbcasectoristaajustado").alias("banca"),
             lit(None).cast("string").alias("flgagente"),
             lit(self.max_codmes_clientes).cast("int").alias("codmes"),
-            col("codindicador"),
-            col("tip_transaccion"),
-            col("numoper").cast("int").alias("numoper"),
-            col("monto").cast("decimal(21,4)").alias("monto"),
-            col("codinternocomputacional"),
+            col("saving.codindicador"),
+            col("saving.tip_transaccion"),
+            col("saving.numoper").cast("int").alias("numoper"),
+            col("saving.monto").cast("decimal(21,4)").alias("monto"),
+            col("saving.codinternocomputacional"),
             lit(self.prm_spark_fecha_rutina).cast("date").alias("fecrutina"),
             current_timestamp().alias("fecactualizacionregistro"),
             lit("D").cast("string").alias("tipfrecuenciaregistro"),

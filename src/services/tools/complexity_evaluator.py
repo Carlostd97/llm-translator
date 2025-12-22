@@ -4,7 +4,7 @@ from langchain_core.messages import AIMessage
 from loguru import logger
 
 from services.states import TranslationState
-from utils.graph_utils import get_last_tool_id_and_args, add_tool_message_to_state
+# from utils.graph_utils import get_last_tool_id_and_args, add_tool_message_to_state  # Ya no se usa con structured outputs
 
 
 class ComplexityEvaluationTool(BaseModel):
@@ -69,25 +69,33 @@ def format_complexity_evaluation_to_message(evaluation_data: Dict[str, Any]) -> 
 
 
 def process_complexity_evaluation_node(state: TranslationState) -> Dict[str, Any]:
-    """Process complexity evaluation following the LangGraph pattern"""
+    """Process complexity evaluation with structured output"""
     logger.info("Processing complexity evaluation")
-    
-    try:
-        # Extract tool call data using utility function
-        tool_call_id, evaluation_data = get_last_tool_id_and_args(state)
 
-        # Add tool message confirmation to state
-        state = add_tool_message_to_state(
-            state, tool_call_id, "Complexity evaluation completed successfully."
-        )
-        
+    try:
+        # Extract structured output from state (Pydantic object)
+        structured_output = state.get("complexity_structured_output")
+
+        if not structured_output:
+            raise ValueError("No structured output found in state")
+
+        # Extract data from Pydantic model
+        evaluation_data = {
+            "sources": structured_output.sources,
+            "subqueries": structured_output.subqueries,
+            "joins": structured_output.joins,
+            "aggregations": structured_output.aggregations,
+            "complexity_level": structured_output.complexity_level,
+            "summary": structured_output.summary
+        }
+
         # Format evaluation results for user display
         formatted_message = format_complexity_evaluation_to_message(evaluation_data)
-        
+
         # Add formatted AI message to conversation
         current_messages = state.get("messages", [])
         current_messages.append(AIMessage(content=formatted_message))
-        
+
         # Update state with results
         state.update({
             "messages": current_messages,
@@ -96,12 +104,18 @@ def process_complexity_evaluation_node(state: TranslationState) -> Dict[str, Any
             "dialog_state": "sql_optimization" if state["file_type"] == "sql" else "pyspark_translation",
             "waiting_for_response": False
         })
-        
+
         return state
-        
+
     except Exception as e:
         logger.error(f"Error processing complexity evaluation: {e}")
-        tool_call_id, _ = get_last_tool_id_and_args(state)
-        return add_tool_message_to_state(
-            state, tool_call_id, f"Error processing complexity evaluation: {str(e)}"
+        current_messages = state.get("messages", [])
+        current_messages.append(
+            AIMessage(content=f"❌ Error procesando evaluación de complejidad: {str(e)}")
         )
+        state.update({
+            "messages": current_messages,
+            "current_step": "error",
+            "error_message": str(e)
+        })
+        return state

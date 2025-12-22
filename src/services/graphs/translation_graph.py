@@ -13,28 +13,11 @@ from services.tools.sql_optimizer import process_sql_optimization_node
 from services.tools.pyspark_translator import process_pyspark_translation_node
 from services.tools.archetype_aligner import process_archetype_alignment_node
 
-import time
-
 # Create chains
 complexity_chain = create_complexity_evaluation_chain()
 sql_optimization_chain = create_sql_optimization_chain()
 pyspark_translation_chain = create_pyspark_translation_chain()
 archetype_alignment_chain = create_archetype_alignment_chain()
-
-def force_resend_tool_call_prompt() -> str:
-    return{
-        "If you attempted to call a tool, re-send ONLY the tool call JSON now, in a single message."
-        "DO not send any natural language. Do not explain."
-        "Emit the 'tool_call' array with correct ids and args"
-    }
-
-def revisar_truncado(ai: AIMessage) -> bool:
-    return (
-        hasattr(ai, "tool_calls")
-        and isinstance(ai.tool_calls, list)
-        and len(ai.tool_calls) > 0
-        and all("type" in tool for tool in ai.tool_calls)
-    )
 
 
 
@@ -61,61 +44,39 @@ def entry_point(state: TranslationState) -> Dict[str, Any]:
 📁 **Archivo recibido:** {len(file_content)} caracteres
 🔄 **Flujo de procesamiento:**
 1. 📊 Evaluación de complejidad
-2. {'🔧 Optimización SQL' if file_type == 'sql' else ''} 
+2. {'🔧 Optimización SQL' if file_type == 'sql' else ''}
 3. ⚡ Traducción/Refactorización PySpark
 4. 🏗️ Alineación al arquetipo corporativo
 
 🔍 **Iniciando análisis de complejidad...**"""
 
-    state.update(
-        {
-            "messages": [AIMessage(content=welcome_message)],
-            "current_step": "complexity_evaluation_n",
-            "dialog_state": "complexity_analysis",
-            "waiting_for_response": False,
-        }
-    )
-
-    return state
+    return {
+        "messages": [AIMessage(content=welcome_message)],
+        "current_step": "complexity_evaluation_n",
+        "dialog_state": "complexity_analysis",
+        "waiting_for_response": False,
+    }
 
 
 def complexity_evaluation_node(state: TranslationState) -> Dict[str, Any]:
-    """Node for complexity evaluation"""
+    """Node for complexity evaluation with structured output"""
     logger.info("Running complexity evaluation")
 
     try:
         file_content = state.get("file_content", "")
         file_type = state.get("file_type", "sql")
 
-       
+        # Invoke the complexity evaluation chain (returns Pydantic object)
         result = complexity_chain.invoke(
             {"code_type": file_type, "code_content": file_content}
         )
-        if revisar_truncado(result):
-            logger.info(f"Complexity Evaluation result: {result}")
-            # Add the AI message with tool calls to state
-            current_messages = state.get("messages", [])
-            current_messages.append(result)
-            state.update({"messages": current_messages, "waiting_for_response": True})
-            return state
-        else:
-            for attempt in range(1, 3):
-                logger.warning(f"Tool call truncation detected. Attempt {attempt}...")
-                time.sleep(0.5)
-                result = complexity_chain.invoke({"code_type": file_type, "code_content": file_content})
-                if revisar_truncado(result):
-                    logger.info(f"Complexity Evaluation result: {result}")
-                    # Add the AI message with tool calls to state
-                    current_messages = state.get("messages", [])
-                    current_messages.append(result)
-                    state.update({"messages": current_messages, "waiting_for_response": True})
-                    return state
-            
-        current_messages = state.get("messages", [])
-        current_messages.append(result)
-        state.update({"messages": current_messages, "waiting_for_response": True})
-        return state
+        logger.info(f"Complexity Evaluation result: {result}")
 
+        # Return dictionary with updated fields for LangGraph to merge
+        return {
+            "complexity_structured_output": result,
+            "waiting_for_response": True
+        }
 
     except Exception as e:
         logger.exception(f"Error in complexity evaluation: {e}")
@@ -130,41 +91,22 @@ def complexity_evaluation_node(state: TranslationState) -> Dict[str, Any]:
 
 
 def sql_optimization_node(state: TranslationState) -> Dict[str, Any]:
-    """Node for SQL optimization"""
+    """Node for SQL optimization with structured output"""
     logger.info("Running SQL optimization")
 
     try:
         # Use optimized SQL if available, otherwise original content
         sql_content = state.get("optimized_sql") or state.get("file_content", "")
 
-        # Invoke the SQL optimization chain
+        # Invoke the SQL optimization chain (returns Pydantic object)
         result = sql_optimization_chain.invoke({"sql_content": sql_content})
+        logger.info(f"SQL optimization result: {result}")
 
-        if revisar_truncado(result):
-            logger.info(f"SQL optimization result: {result}")
-            # Add the AI message with tool calls to state
-            current_messages = state.get("messages", [])
-            current_messages.append(result)
-            state.update({"messages": current_messages, "waiting_for_response": True})
-            return state
-        else:
-            for attempt in range(1, 3):
-                logger.warning(f"Tool call truncation detected. Attempt {attempt}...")
-                time.sleep(0.5)
-                result = sql_optimization_chain.invoke({"sql_content": sql_content})
-
-                if revisar_truncado(result):
-                    logger.info(f"SQL optimization result: {result}")
-                    # Add the AI message with tool calls to state
-                    current_messages = state.get("messages", [])
-                    current_messages.append(result)
-                    state.update({"messages": current_messages, "waiting_for_response": True})
-                    return state
-                
-        current_messages = state.get("messages", [])
-        current_messages.append(result)
-        state.update({"messages": current_messages, "waiting_for_response": True})    
-        return state
+        # Return dictionary with updated fields for LangGraph to merge
+        return {
+            "sql_structured_output": result,
+            "waiting_for_response": True
+        }
 
     except Exception as e:
         logger.error(f"Error in SQL optimization: {e}")
@@ -176,7 +118,7 @@ def sql_optimization_node(state: TranslationState) -> Dict[str, Any]:
 
 
 def pyspark_translation_node(state: TranslationState) -> Dict[str, Any]:
-    """Node for PySpark translation"""
+    """Node for PySpark translation with structured output"""
     logger.info("Running PySpark translation")
 
     try:
@@ -190,37 +132,17 @@ def pyspark_translation_node(state: TranslationState) -> Dict[str, Any]:
             # For .py files, use original content for refactoring
             code_content = state.get("file_content", "")
 
-
-        # Invoke the PySpark translation chain
+        # Invoke the PySpark translation chain (returns Pydantic object)
         result = pyspark_translation_chain.invoke(
             {"code_type": file_type, "code_content": code_content}
         )
         logger.info(f"PySpark translation result: {result}")
-        if revisar_truncado(result):
-            logger.info(f"PySpark translation result: {result}")
-            # Add the AI message with tool calls to state
-            current_messages = state.get("messages", [])
-            current_messages.append(result)
-            state.update({"messages": current_messages, "waiting_for_response": True})
-            return state
-        else:
-            for attempt in range(1, 3):
-                logger.warning(f"Tool call truncation detected. Attempt {attempt}...")
-                time.sleep(0.5)
-                result = pyspark_translation_chain.invoke({"code_type": file_type, "code_content": code_content})
 
-                if revisar_truncado(result):
-                    logger.info(f"PySpark translation result: {result}")
-                    # Add the AI message with tool calls to state
-                    current_messages = state.get("messages", [])
-                    current_messages.append(result)
-                    state.update({"messages": current_messages, "waiting_for_response": True})
-                    return state
-                
-        current_messages = state.get("messages", [])
-        current_messages.append(result)
-        state.update({"messages": current_messages, "waiting_for_response": True})   
-        return state
+        # Return dictionary with updated fields for LangGraph to merge
+        return {
+            "pyspark_structured_output": result,
+            "waiting_for_response": True
+        }
 
     except Exception as e:
         logger.error(f"Error in PySpark translation: {e}")
@@ -234,41 +156,22 @@ def pyspark_translation_node(state: TranslationState) -> Dict[str, Any]:
 
 
 def archetype_alignment_node(state: TranslationState) -> Dict[str, Any]:
-    """Node for archetype alignment"""
+    """Node for archetype alignment with structured output"""
     logger.info("Running archetype alignment")
 
     try:
         # Get the PySpark code from state
         pyspark_code = state.get("pyspark_code", "")
 
-        # Invoke the archetype alignment chain
+        # Invoke the archetype alignment chain (returns Pydantic object)
         result = archetype_alignment_chain.invoke({"pyspark_code": pyspark_code})
+        logger.info(f"Archetype alignment result: {result}")
 
-        if revisar_truncado(result):
-            logger.info(f"Archetype alignment result: {result}")
-            # Add the AI message with tool calls to state
-            current_messages = state.get("messages", [])
-            current_messages.append(result)
-            state.update({"messages": current_messages, "waiting_for_response": True})
-            return state
-        else:
-            for attempt in range(1, 3):
-                logger.warning(f"Tool call truncation detected. Attempt {attempt}...")
-                time.sleep(0.5)
-                result = archetype_alignment_chain.invoke({"pyspark_code": pyspark_code})
-
-                if revisar_truncado(result):
-                    logger.info(f"Archetype alignment result: {result}")
-                    # Add the AI message with tool calls to state
-                    current_messages = state.get("messages", [])
-                    current_messages.append(result)
-                    state.update({"messages": current_messages, "waiting_for_response": True})
-                    return state
-                
-        current_messages = state.get("messages", [])
-        current_messages.append(result)
-        state.update({"messages": current_messages, "waiting_for_response": True})    
-        return state
+        # Return dictionary with updated fields for LangGraph to merge
+        return {
+            "archetype_structured_output": result,
+            "waiting_for_response": True
+        }
 
     except Exception as e:
         logger.error(f"Error in archetype alignment: {e}")

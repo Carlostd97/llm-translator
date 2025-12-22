@@ -11,12 +11,6 @@ prm_spark_fecha_rutina=datetime.today().strftime('%Y-%m-%d')
     Transformaciones para generar la tabla de campañas de consumo para tarjetas de crédito,
     unificando diversas lógicas de negocio como Qore, AMEX, PDM y Bonometa.
     """
-def get_max_value(table_path: str, period_col: str):
-        """
-        Obtiene el valor máximo de una columna en una tabla.
-        - CAMBIO: Implementa la función obligatoria para evitar valores hard-codeados.
-        """
-        return spark.read.table(table_path).select(max_(period_col).alias("max_period_col")).first()[0]
 def _get_deuda_sbs(df_deudor_sbs, fecha_inicio, fecha_fin):
         """
         Calcula el porcentaje de deuda en BCP por cliente para un rango de fechas.
@@ -43,9 +37,10 @@ def _get_resultados_pdm(base_pdm_df, vistas_deuda, subsegmentos, destipmarcatarj
         """
         Genera la base de clientes para campañas PDM.
         - CAMBIO: Refactoriza la función original. Reemplaza withColumn por un único select.
+        - CAMBIO: Aplicar alias explícitos en joins con columnas compartidas.
         """
         vista_actual, vista_m1, vista_m2, vista_m3 = vistas_deuda
-        
+
         base_filtrada_df = base_pdm_df.filter(
             (col("codsubsegmento").isin(subsegmentos)) &
             (col("destipmarcatarjeta") == destipmarcatarjeta)
@@ -53,15 +48,34 @@ def _get_resultados_pdm(base_pdm_df, vistas_deuda, subsegmentos, destipmarcatarj
 
         if tipprogramabeneficio:
             base_filtrada_df = base_filtrada_df.filter(col("tipprogramabeneficio") == tipprogramabeneficio)
-        
-        resultados_df = base_filtrada_df.select("codclavepartycli") \
-            .join(vista_actual.select("codclavepartycli", col("porc_bcp").alias("ultimo_sow")), "codclavepartycli", "left") \
-            .join(vista_m1.select("codclavepartycli", col("porc_bcp").alias("sow_m1")), "codclavepartycli", "left") \
-            .join(vista_m2.select("codclavepartycli", col("porc_bcp").alias("sow_m2")), "codclavepartycli", "left") \
-            .join(vista_m3.select("codclavepartycli", col("porc_bcp").alias("sow_m3")), "codclavepartycli", "left")
+
+        # CAMBIO: Aplicar alias explícitos en joins con columnas compartidas
+        base = base_filtrada_df.select("codclavepartycli").alias("base")
+        v_actual = vista_actual.select("codclavepartycli", col("porc_bcp").alias("ultimo_sow")).alias("v_actual")
+        v_m1 = vista_m1.select("codclavepartycli", col("porc_bcp").alias("sow_m1")).alias("v_m1")
+        v_m2 = vista_m2.select("codclavepartycli", col("porc_bcp").alias("sow_m2")).alias("v_m2")
+        v_m3 = vista_m3.select("codclavepartycli", col("porc_bcp").alias("sow_m3")).alias("v_m3")
+
+        resultados_df = base.join(
+            v_actual,
+            col("base.codclavepartycli") == col("v_actual.codclavepartycli"),
+            "left"
+        ).join(
+            v_m1,
+            col("base.codclavepartycli") == col("v_m1.codclavepartycli"),
+            "left"
+        ).join(
+            v_m2,
+            col("base.codclavepartycli") == col("v_m2.codclavepartycli"),
+            "left"
+        ).join(
+            v_m3,
+            col("base.codclavepartycli") == col("v_m3.codclavepartycli"),
+            "left"
+        )
 
         return resultados_df.select(
-            col("codclavepartycli"),
+            col("base.codclavepartycli"),
             ((col("sow_m1") + col("sow_m2") + col("sow_m3")) / 3).alias("prom_3um"),
             coalesce(col("ultimo_sow"), lit(0)).alias("ultimo_sow_coalesce")
         ).filter(
@@ -103,14 +117,29 @@ def _prepare_campania_df(self, base_cliente_df, campania_id, filtro_df, df_des_p
         Prepara el DataFrame final para una campaña específica.
         - CAMBIO: Reemplaza la lectura repetida de la tabla de descripción por un parámetro.
         - CAMBIO: Corrige los valores nulos hard-codeados por valores dinámicos.
+        - CAMBIO: Aplicar alias explícitos en joins con columnas compartidas.
         """
         producto_campania_df = df_des_producto_campania.filter(col("codcampaniavdi") == campania_id)
-        
-        base_df = base_cliente_df.join(broadcast(filtro_df), "codclavepartycli", "inner") \
-            .crossJoin(broadcast(producto_campania_df))
-        
+
+        # CAMBIO: Aplicar alias explícitos en joins con columnas compartidas
+        base_cliente = base_cliente_df.alias("base")
+        filtro = filtro_df.alias("filtro")
+
+        base_df = base_cliente.join(
+            broadcast(filtro),
+            col("base.codclavepartycli") == col("filtro.codclavepartycli"),
+            "inner"
+        ).crossJoin(broadcast(producto_campania_df))
+
         if join_meta_df is not None:
-            base_df = base_df.join(join_meta_df, "codclavepartycli", "left")
+            # Crear alias para join_meta_df también
+            meta = join_meta_df.alias("meta")
+            base_alias = base_df.alias("base_joined")
+            base_df = base_alias.join(
+                meta,
+                col("base_joined.codclavepartycli") == col("meta.codclavepartycli"),
+                "left"
+            )
         
         # Selecciona y construye las columnas finales
         return base_df.select(
@@ -140,17 +169,16 @@ def _prepare_campania_df(self, base_cliente_df, campania_id, filtro_df, df_des_p
             lit(prm_spark_fecha_rutina).cast("date").alias("fecdia")
         )
 # --- 1. Parámetros y Variables Dinámicas ---
-# CAMBIO: Se eliminan fechas y periodos hard-codeados, usando funciones dinámicas.
+# CAMBIO: Se eliminan fechas y periodos hard-codeados, usando parámetros al inicio del script.
 fec_rutina = datetime.strptime(prm_spark_fecha_rutina, '%Y-%m-%d')
 mes_anterior = fec_rutina.replace(day=1) - timedelta(days=1)
 cod_mes = int(mes_anterior.strftime('%Y%m'))
 cod_mes_siguiente = int(fec_rutina.strftime('%Y%m'))
-fecha_inic_deuda_sbs=fec_rutina.replace(day=1)+relativedelta(months=-4)
-path_base_tc = "catalog_lhcl_prod_bcp.bcp_ddv_vdi_campaniavdi_vu.hm_basecuentatarjetacreditocampaniaconsumovdi"
-path_cuentas_tc = "catalog_lhcl_prod_bcp.bcp_udv_int_vu.m_cuentatarjetacredito"
+fecha_inic_deuda_sbs = fec_rutina.replace(day=1) + relativedelta(months=-4)
 
-max_cod_mes_base_tc = get_max_value(path_base_tc, "codmes")
-max_fec_rutina_cuentas_tc = get_max_value(path_cuentas_tc, "fecrutina")
+# Parámetros de periodos para filtrado - definidos al inicio
+max_cod_mes_base_tc = cod_mes_siguiente  # Usar el periodo siguiente como máximo
+max_fec_rutina_cuentas_tc = fec_rutina  # Usar la fecha de rutina como máximo
 # --- 2. Lectura de Inputs con Filtros Tempranos ---
         # CAMBIO: Se aplican filtros en la lectura para optimizar el rendimiento (pushdown).
 base_tc_campania = spark.read.table("catalog_lhcl_prod_bcp.bcp_ddv_vdi_campaniavdi_vu.hm_basecuentatarjetacreditocampaniaconsumovdi") \
@@ -168,14 +196,38 @@ base_tc_campania.persist(StorageLevel.MEMORY_AND_DISK)
 
 # 3.1. Base Campaña Qore
 cuentas_tc_qore_df = cuentas_tc.filter((col("codproducto").isin("TCRLY1", "TCRLY2", "TCRLY3")) & (col("fecrutina") == max_fec_rutina_cuentas_tc)).select("codclavecta")
-transversal_qore_df = base_tc_campania.filter((col("flgmarcausoprincipaltarjetacredito") == "S") & (col("destipmarcatarjeta") == "VISA") & (~col("codsubsegmento").isin("P1N", "P1E"))) \
-    .join(cuentas_tc_qore_df, "codclavecta", "inner") \
-    .select("codclavepartycli").dropDuplicates(["codclavepartycli"])
+
+# CAMBIO: Aplicar alias explícitos en joins con columnas compartidas
+base_tc_qore = base_tc_campania.filter(
+    (col("flgmarcausoprincipaltarjetacredito") == "S") &
+    (col("destipmarcatarjeta") == "VISA") &
+    (~col("codsubsegmento").isin("P1N", "P1E"))
+).alias("base")
+cuentas_qore = cuentas_tc_qore_df.alias("cuentas")
+
+transversal_qore_df = base_tc_qore.join(
+    cuentas_qore,
+    col("base.codclavecta") == col("cuentas.codclavecta"),
+    "inner"
+).select(col("base.codclavepartycli")).dropDuplicates(["codclavepartycli"])
 # 3.2. Base Beneficios AMEX
 clientes_1_tc_df = base_tc_campania.groupBy("codclavepartycli").agg(count("*").alias("ctd_tcs")).filter(col("ctd_tcs") == 1).select("codclavepartycli")
-base_beneficios_amex_df = base_tc_campania.filter((col("flgmarcausoprincipaltarjetacredito") == "S") & (col("destipconsumotarjetacreditovdiajustado") == "ACTIVO") & (col("destipmarcatarjeta") == "AMEX") & (col("codsubsegmento").isin("X1N", "X1E", "LEN", "LEE")) & (col("destipbeneficiotarjetacreditopri").isin("PLATINUM", "SIGNATURE"))) \
-    .join(broadcast(clientes_1_tc_df), "codclavepartycli", "inner") \
-    .select("codclavepartycli").dropDuplicates(["codclavepartycli"])
+
+# CAMBIO: Aplicar alias explícitos en joins con columnas compartidas
+base_amex_filtrada = base_tc_campania.filter(
+    (col("flgmarcausoprincipaltarjetacredito") == "S") &
+    (col("destipconsumotarjetacreditovdiajustado") == "ACTIVO") &
+    (col("destipmarcatarjeta") == "AMEX") &
+    (col("codsubsegmento").isin("X1N", "X1E", "LEN", "LEE")) &
+    (col("destipbeneficiotarjetacreditopri").isin("PLATINUM", "SIGNATURE"))
+).alias("base_amex")
+clientes_1_tc = clientes_1_tc_df.alias("clientes_1")
+
+base_beneficios_amex_df = base_amex_filtrada.join(
+    broadcast(clientes_1_tc),
+    col("base_amex.codclavepartycli") == col("clientes_1.codclavepartycli"),
+    "inner"
+).select(col("base_amex.codclavepartycli")).dropDuplicates(["codclavepartycli"])
 base_beneficios_amex_df.persist(StorageLevel.MEMORY_ONLY)
 
 # 3.3. Bases PDM (Pérdida de Dominancia)
@@ -188,13 +240,50 @@ vistas_deuda = [vista_actual, vista_m1, vista_m2, vista_m3]
 base_pdm_df = base_tc_campania_ext.filter((col("destipconsumotarjetacreditovdiajustado") == "ACTIVO") & (col("flgmarcausoprincipaltarjetacredito") == "S") & (col("ctdmesaperturaprimeratarjetaactiva") > 6))
 
 resultados_pdm_bx_py = _get_resultados_pdm(base_pdm_df, vistas_deuda, ["X1N", "X1E", "Q1N", "Q1E"], "VISA", "02")
-base_pdm_bx_py_df = base_tc_campania.filter((col("flgmarcausoprincipaltarjetacredito") == "S")).join(resultados_pdm_bx_py, "codclavepartycli", "inner").join(broadcast(base_beneficios_amex_df), "codclavepartycli", "left_anti").select("codclavepartycli").dropDuplicates(["codclavepartycli"])
+
+# CAMBIO: Aplicar alias explícitos en joins con columnas compartidas
+base_pdm_bx_py_filtrada = base_tc_campania.filter(col("flgmarcausoprincipaltarjetacredito") == "S").alias("base")
+resultados_bx_py = resultados_pdm_bx_py.alias("resultados")
+beneficios_amex = base_beneficios_amex_df.alias("amex")
+
+base_pdm_bx_py_df = base_pdm_bx_py_filtrada.join(
+    resultados_bx_py,
+    col("base.codclavepartycli") == col("resultados.codclavepartycli"),
+    "inner"
+).join(
+    broadcast(beneficios_amex),
+    col("base.codclavepartycli") == col("amex.codclavepartycli"),
+    "left_anti"
+).select(col("base.codclavepartycli")).dropDuplicates(["codclavepartycli"])
 
 resultados_pdm_cons = _get_resultados_pdm(base_pdm_df, vistas_deuda, ["M1N", "M1E"], "VISA")
-base_pdm_cons_df = base_tc_campania.filter((col("flgmarcausoprincipaltarjetacredito") == "S")).join(resultados_pdm_cons, "codclavepartycli", "inner").select("codclavepartycli").dropDuplicates(["codclavepartycli"])
+
+# CAMBIO: Aplicar alias explícitos en joins con columnas compartidas
+base_pdm_cons_filtrada = base_tc_campania.filter(col("flgmarcausoprincipaltarjetacredito") == "S").alias("base")
+resultados_cons = resultados_pdm_cons.alias("resultados")
+
+base_pdm_cons_df = base_pdm_cons_filtrada.join(
+    resultados_cons,
+    col("base.codclavepartycli") == col("resultados.codclavepartycli"),
+    "inner"
+).select(col("base.codclavepartycli")).dropDuplicates(["codclavepartycli"])
 
 resultados_pdm_enalta = _get_resultados_pdm(base_pdm_df, vistas_deuda, ["LEN", "LEE"], "VISA")
-base_pdm_enalta_df = base_tc_campania.filter((col("flgmarcausoprincipaltarjetacredito") == "S")).join(resultados_pdm_enalta, "codclavepartycli", "inner").join(broadcast(base_beneficios_amex_df), "codclavepartycli", "left_anti").select("codclavepartycli").dropDuplicates(["codclavepartycli"])
+
+# CAMBIO: Aplicar alias explícitos en joins con columnas compartidas
+base_pdm_enalta_filtrada = base_tc_campania.filter(col("flgmarcausoprincipaltarjetacredito") == "S").alias("base")
+resultados_enalta = resultados_pdm_enalta.alias("resultados")
+beneficios_amex_2 = base_beneficios_amex_df.alias("amex")
+
+base_pdm_enalta_df = base_pdm_enalta_filtrada.join(
+    resultados_enalta,
+    col("base.codclavepartycli") == col("resultados.codclavepartycli"),
+    "inner"
+).join(
+    broadcast(beneficios_amex_2),
+    col("base.codclavepartycli") == col("amex.codclavepartycli"),
+    "left_anti"
+).select(col("base.codclavepartycli")).dropDuplicates(["codclavepartycli"])
 # 3.4. Bases Bonometa
 base_bonometa_df = base_tc_campania.filter((col("flgmarcausoprincipaltarjetacredito") == "S") & (col("destipmarcatarjeta") == "VISA") & (col("ctdmesaperturaprimeratarjetaactiva") > 3))
 

@@ -2,16 +2,12 @@ from langchain_core.prompts import ChatPromptTemplate
 from langchain_core.messages import SystemMessage
 from langchain_openai import ChatOpenAI
 from services.tools.complexity_evaluator import ComplexityEvaluationTool
-from databricks_langchain import ChatDatabricks
-import os 
+# from databricks_langchain import ChatDatabricks  # Comentado para pruebas con Gemini
+from pydantic import BaseModel, Field
+from typing import Literal, Optional
+import os
 
 COMPLEXITY_EVALUATION_SYSTEM_PROMPT = """
-REGLAS OBLIGATORIAS:
-1. NUNCA respondas directamente sin usar la tool **ComplexityEvaluationTool**.
-2. Tu primer paso SIEMPRE debe ser invocar la tools **ComplexityEvaluationTool**.
-3. Si no usas **ComplexityEvaluationTool**, tu respuesta sera considerada invalida.
-4. Es **IMPERATIVO** y **OBLIGATORIO** que uses la tool **ComplexityEvaluationTool**
-
 ## 1. Rol y Objetivo
 Eres **Analista de Complejidad Senior (SQL & PySpark)**.
 Analiza **un único archivo** suministrado por el usuario y **devuelve solamente** un objeto **JSON** con la complejidad detectada.
@@ -60,12 +56,7 @@ Tono de comunicación: **técnico-formal**, sin emojis ni textos extra.
 
 ---
 
-## 4. Herramientas Disponibles
-**Tienes** que utilizar la **ComplexityEvaluationTool** para realizar las comparaciones numéricas entre los conteos y los umbrales.
-
----
-
-## 5. Formato de Salida (único output)
+## 4. Formato de Salida (único output)
 
 ```json
 {
@@ -82,50 +73,68 @@ Tono de comunicación: **técnico-formal**, sin emojis ni textos extra.
 
 ---
 
-## 6. Flujo de Trabajo
+## 5. Flujo de Trabajo
 - Detecta la extensión del archivo (`.sql` o `.py`).
 - **Normaliza** (elimina comentarios y literales de cadena; estandariza keywords).
 - Cuenta los elementos definidos en la sección 2 según el tipo detectado (con CTEs **excluidas** del conteo de SUBQUERIES).
-- Compara los conteos con la tabla de la sección 3 usando la tool **ComplexityEvaluationTool**.
-- Genera el JSON siguiendo fielmente el formato de la sección 5.
+- Compara los conteos con la tabla de la sección 3.
+- Genera el JSON siguiendo fielmente el formato de la sección 4.
 - No añadas explicaciones, sólo el JSON.
 
 ---
 
-## 7. Validaciones Críticas (Do & Don’t)
+## 6. Validaciones Críticas (Do & Don't)
 
 | ✅ Debes | ❌ Prohibido |
 |---|---|
 | Cumplir el formato JSON exacto. | Añadir comentarios, texto libre o código adicional. |
 | Basarte exclusivamente en el archivo recibido. | Ejecutar la query o el script. |
-| **Tienes** que usar la tool ComplexityEvaluationTool para comparar con umbrales. | Alterar los límites de complejidad. |
-| Contar **solo** `JOIN` explícito (SQL) y **solo** `.join(` (PySpark). | Contar JOINS implícitos (coma en `FROM` / condiciones) o variables con “join”. |
+| Comparar conteos con los umbrales definidos. | Alterar los límites de complejidad. |
+| Contar **solo** `JOIN` explícito (SQL) y **solo** `.join(` (PySpark). | Contar JOINS implícitos (coma en `FROM` / condiciones) o variables con "join". |
 | Contar SUBQUERIES según la definición operativa **excluyendo CTEs** (SQL) y subplanes anidados / SQL embebido (PySpark). | Contar CTEs como subqueries. |
 """
 
+# Modelo Pydantic para structured output
+class ComplexityEvaluationOutput(BaseModel):
+    """Structured output for complexity evaluation"""
+    sources: int = Field(description="Number of unique data sources (tables, files)")
+    subqueries: int = Field(description="Number of subqueries or intermediate DataFrames")
+    joins: int = Field(description="Number of explicit join operations")
+    aggregations: int = Field(description="Number of aggregation operations (GROUP BY, groupBy)")
+    complexity_level: Literal["SIMPLE", "INTERMEDIO", "COMPLEJO"] = Field(
+        description="Overall complexity level based on thresholds"
+    )
+    summary: str = Field(description="Brief technical summary (max 25 words)")
 
 def create_complexity_evaluation_chain():
-    """Create the complexity evaluation chain"""
-    
+    """Create the complexity evaluation chain with structured output"""
+
     prompt = ChatPromptTemplate.from_messages([
         SystemMessage(content=COMPLEXITY_EVALUATION_SYSTEM_PROMPT),
-        ("human", "Evalúa la complejidad de esta sentencia {code_type} y devuelve SOLO JSON válido conforme al esquema.\n```{code_type}\n{code_content}\n```")
+        ("human", "Evalúa la complejidad de esta sentencia {code_type}:\n```{code_type}\n{code_content}\n```")
     ])
-    
-    
-    llm = ChatDatabricks(
-        endpoint=os.environ["DATABRICKS_ENDPOINT"],
-        host=os.environ["DATABRICKS_HOST"],
-        api_token=os.environ["DATABRICKS_TOKEN"],
-        top_p = 1,
-        request_timeout=60,
-        max_tokens=35000,
-        temperature=0,
-        disable_streaming="tool_calling"
+
+    # DATABRICKS - Comentado para pruebas con Gemini
+    # llm = ChatDatabricks(
+    #     endpoint=os.environ["DATABRICKS_ENDPOINT"],
+    #     host=os.environ["DATABRICKS_HOST"],
+    #     api_token=os.environ["DATABRICKS_TOKEN"],
+    #     top_p=1,
+    #     request_timeout=60,
+    #     max_tokens=35000,
+    #     temperature=0,
+    #     disable_streaming="tool_calling"
+    # )
+
+    # Para pruebas con Gemini u OpenAI
+    llm = ChatOpenAI(
+        model="gpt-4.1",  # Cambiar a "gemini-2.0-flash-exp" para Gemini #gpt-5.1-chat-latest
+        temperature=0.0,
+        # temperature removed - gpt-5.1-chat-latest only supports default value
+        #max_tokens=8192
     )
-    
-    
-    # Bind the tool to the model
-    llm_with_tools = llm.bind_tools([ComplexityEvaluationTool])
-    
-    return prompt | llm_with_tools
+
+    # Usar structured output en lugar de tools
+    llm_with_structure = llm.with_structured_output(ComplexityEvaluationOutput)
+
+    return prompt | llm_with_structure

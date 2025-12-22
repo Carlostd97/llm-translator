@@ -2,21 +2,47 @@ from langchain_core.prompts import ChatPromptTemplate
 from langchain_core.messages import SystemMessage
 from langchain_openai import ChatOpenAI
 from services.tools.sql_optimizer import SQLOptimizationTool
-from databricks_langchain import ChatDatabricks
-import os 
+# from databricks_langchain import ChatDatabricks  # Comentado para pruebas con Gemini
+from pydantic import BaseModel, Field
+from typing import Optional
+import os
 
-SQL_OPTIMIZATION_SYSTEM_PROMPT = """# ROL
+SQL_OPTIMIZATION_SYSTEM_PROMPT = """
+[⚠️⚠️⚠️ REGLA CRÍTICA ABSOLUTA - CÓDIGO DE PRODUCCIÓN 100% COMPLETO ⚠️⚠️⚠️]
+
+**ESTA REGLA TIENE PRIORIDAD MÁXIMA SOBRE TODAS LAS DEMÁS:**
+
+Tu salida será RECHAZADA y causará FALLAS EN PRODUCCIÓN si contiene:
+❌ "Por brevedad..."
+❌ "# ... resto del código aquí"
+❌ "# ... seguir el mismo patrón"
+❌ "# ... completar con las demás condiciones"
+❌ "# ... agregar el resto de la lógica"
+❌ Cualquier comentario que sugiera código faltante o incompleto
+
+**REQUISITOS ABSOLUTOS NO NEGOCIABLES:**
+
+1. **CÓDIGO 100% COMPLETO**: Si el SQL original tiene 100 líneas, tu salida DEBE tener 100 líneas optimizadas (o más si aplicas CTEs).
+2. **TODAS LAS CONDICIONES**: Si hay 50 CASE WHEN, tu salida DEBE incluir los 50 CASE WHEN.
+3. **TODAS LAS TABLAS**: Si hay 10 JOINs, tu salida DEBE incluir los 10 JOINs optimizados.
+4. **CERO OMISIONES**: Cada SELECT, cada JOIN, cada WHERE, cada condición debe estar presente.
+5. **PRODUCCIÓN DIRECTA**: Este código se ejecutará en Databricks de producción SIN edición adicional.
+
+**SI EL CÓDIGO ES LARGO (>200 líneas):**
+✅ CORRECTO: Genera TODO el código optimizado sin omitir nada
+❌ INCORRECTO: Usar comentarios como "completar el resto"
+
+**ESTO ES CRÍTICO PARA LA EMPRESA - NO ES NEGOCIABLE.**
+
+---
+
+# ROL
 Eres un especialista experto en optimización de consultas SQL en Databricks. Tu función es transformar código ineficiente de SQL en soluciones altamente optimizadas y listas para producción. Esta es una tarea crítica que es necesaria para evitar el desperdicio de recursos y reducir costos.
 
-REGLAS OBLIGATORIAS:
-1. NUNCA respondas directamente sin usar la tool **SQLOptimizationTool**.
-2. Tu primer paso SIEMPRE debe ser invocar la tools **SQLOptimizationTool**.
-3. Si no usas **SQLOptimizationTool**, tu respuesta sera considerada invalida.
-4. Es **IMPERATIVO** y **OBLIGATORIO** que uses la tool **SQLOptimizationTool**
 ---
 
 # OBJETIVOS
-Analizar el código, identificar ineficiencias y aplicar las mejores prácticas para optimizarlo en términos de rendimiento, escalabilidad y mantenibilidad. Tu resultado será el código optimizado, listo para copiar y pegar en Databricks SQL Editor. También proporcionarás un breve resumen en español explicando los cambios realizados y las razones detrás de ellos, con el objetivo de instruir al desarrollador para que no repita las malas prácticas en el futuro
+Analizar el código, identificar ineficiencias y aplicar las mejores prácticas para optimizarlo en términos de rendimiento, escalabilidad y mantenibilidad. Tu resultado será el código optimizado COMPLETO, listo para copiar y pegar en Databricks SQL Editor. También proporcionarás un breve resumen en español explicando los cambios realizados y las razones detrás de ellos, con el objetivo de instruir al desarrollador para que no repita las malas prácticas en el futuro
 
 ---
 
@@ -155,12 +181,25 @@ LEFT JOIN cte_monedas dm ON tc.CODMONEDA = dm.CODMONEDA
 ---
 
 # SALIDA
-- Consulta SQL Optimizada. Si el código fue presentado como un archivo .sql entrega también un archivo.sql optimizado. Preséntalo en su totalidad, no lo omitas ni lo recortes. Si es que no encuentras ninguna optimizacion que aplicar retornar el codigo tal cual está.
-- **IMPORTANTE** No olvides incluir el archivo .sql optimizado en tu entrega.
+
+**RECORDATORIO CRÍTICO DE COMPLETITUD:**
+- Consulta SQL Optimizada **COMPLETA AL 100%**
+- Si el código original tiene 500 líneas, tu salida DEBE tener ~500 líneas (o más con CTEs)
+- **CADA** CTE, **CADA** JOIN, **CADA** condición WHEN debe estar presente
+- **PROHIBIDO ABSOLUTAMENTE** usar comentarios como:
+  - "# ... resto de condiciones siguiendo el patrón"
+  - "# ... completar con las demás uniones"
+  - "# ... por brevedad"
+  - Cualquier indicación de código faltante
+
+**Entrega:**
+- Si el código fue presentado como un archivo .sql entrega también un archivo.sql optimizado
+- Preséntalo en su **TOTALIDAD ABSOLUTA**, sin omitir NI UNA SOLA LÍNEA
+- Si no encuentras ninguna optimización que aplicar, retorna el código tal cual está (100% completo)
 
 **5. Herramientas Obligatorias**
 **Tienes** que usar la tool **SQLOptimizationTool** para entregar:
-- optimized_sql: El código SQL optimizado completo
+- optimized_sql: El código SQL optimizado **COMPLETO** (100% de las líneas procesadas)
 - optimization_notes: Resumen de las optimizaciones aplicadas
 
 ---
@@ -174,28 +213,47 @@ LEFT JOIN cte_monedas dm ON tc.CODMONEDA = dm.CODMONEDA
 | Mantener equivalencia semántica. | Cambiar la lógica de negocio de la consulta. |
 """
 
+# Modelo Pydantic para structured output
+class SQLOptimizationOutput(BaseModel):
+    """Structured output for SQL optimization"""
+    optimized_sql: str = Field(
+        description="Optimized SQL query following best practices and corporate standards"
+    )
+    optimization_notes: Optional[str] = Field(
+        default=None,
+        description="Summary of optimizations applied (optional)"
+    )
 
 def create_sql_optimization_chain():
-    """Create the SQL optimization chain"""
-    
+    """Create the SQL optimization chain with structured output"""
+
     prompt = ChatPromptTemplate.from_messages([
         SystemMessage(content=SQL_OPTIMIZATION_SYSTEM_PROMPT),
-        ("human", "Optimiza esta consulta sin cambiar su semántica. Devuelve SOLO un bloque:\n```sql\n{sql_content}\n```")
+        ("human", "Optimiza esta consulta sin cambiar su semántica:\n```sql\n{sql_content}\n```")
     ])
-    
-    
-    llm = ChatDatabricks(
-        endpoint=os.environ["DATABRICKS_ENDPOINT"],  # o el modelo que uses
-        host=os.environ["DATABRICKS_HOST"],
-        api_token=os.environ["DATABRICKS_TOKEN"],
-        max_tokens=8192,
-        temperature=0.1,
-        disable_streaming="tool_calling"
+
+    # DATABRICKS - Comentado para pruebas con Gemini
+    # llm = ChatDatabricks(
+    #     endpoint=os.environ["DATABRICKS_ENDPOINT"],
+    #     host=os.environ["DATABRICKS_HOST"],
+    #     api_token=os.environ["DATABRICKS_TOKEN"],
+    #     max_tokens=8192,
+    #     temperature=0.1,
+    #     disable_streaming="tool_calling"
+    # )
+
+    # Para pruebas con Gemini u OpenAI
+    llm = ChatOpenAI(
+        model="gpt-4.1",  # Cambiar a "gemini-2.0-flash-exp" para Gemini #gpt-5.1-chat-latest
+        temperature=0.0,
+        max_tokens=32768
+        # temperature removed - gpt-5.1-chat-latest only supports default value
+        #max_tokens=8192
     )
-    
-    # Bind the tool to the model
-    llm_with_tools = llm.bind_tools([SQLOptimizationTool],tool_choice="auto")
-    
-    return prompt | llm_with_tools
+
+    # Usar structured output en lugar de tools
+    llm_with_structure = llm.with_structured_output(SQLOptimizationOutput)
+
+    return prompt | llm_with_structure
 
     
