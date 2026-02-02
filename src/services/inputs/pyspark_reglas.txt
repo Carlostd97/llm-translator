@@ -64,13 +64,18 @@ df.dropDuplicates(subset=['CODINTERNOCOMPUTACIONAL'])
 - **Evita** `on="columna"` si la columna existe en ambos DataFrames; usa condiciones explícitas.
 - **Evita** `df["columna"]` en joins porque no califica el alias y genera ambigüedad.
 - En selects y groupBy, **especifica el alias** de cada columna.
+- **CRÍTICO**: Después de un join, SIEMPRE incluir un `.select()` con campos únicos y alias explícitos para evitar campos duplicados heredados.
 
 ```python
 # ❌ Mala práctica - ambigüedad en joins
 df_result = trans_df.join(cuenta_df, on="codclavecta", how="inner") \
     .select("codclavecta", "tipcargoabono")  # ¿De qué DF viene cada columna?
 
-# ✅ Buena práctica - alias explícitos
+# ❌ Mala práctica - join sin select (genera campos duplicados)
+df_result = trans_df.join(cuenta_df, col("trans.codclavecta") == col("cuenta.codclavecta"))
+# Esto hereda TODOS los campos de ambos DataFrames sin resolución de ambigüedad
+
+# ✅ Buena práctica - alias explícitos + select después de join
 trans = trans_df.alias("trans")
 cuenta = cuenta_df.filter(col("tipdoc") == "FF").alias("cuenta")
 contrato = contrato_df.alias("contrato")
@@ -98,6 +103,64 @@ df_result = trans.join(
 ## 8. Lectura y filtrado de grandes volúmenes
 - Aplica filtros de filas (`filter`, `where`) **y** de columnas (`select`) lo antes posible.
 - Aprovecha particiones (fechas, `codapp`, etc.).
+- **CRÍTICO - Patrón de lectura encadenada**: Encadena `.filter().select()` inmediatamente después de leer el DataFrame.
+
+```python
+# ❌ Mala práctica - separar lectura, filtro y select
+def get_cliente_df(self) -> DataFrame:
+    # Con archetype
+    src = self._reader.read(
+        table="M_CLIENTE",
+        schema=self.prm_spark_esquema_udv_int,
+        catalog=self.catalogo,
+        fields=["codclavepartycli", "codclaveunicocli", "flgregeliminadofuente"]
+    )
+
+    return src.filter(
+        col("flgregeliminadofuente") == "N"
+    ).select(
+        col("codclavepartycli"),
+        col("codclaveunicocli")
+    )
+
+# ❌ Mala práctica - con spark.read.table en notebook
+def get_cliente_df() -> DataFrame:
+    src = spark.read.table("catalog_lhcl_prod_bcp.schema.M_CLIENTE")
+
+    return src.filter(
+        col("flgregeliminadofuente") == "N"
+    ).select(
+        col("codclavepartycli"),
+        col("codclaveunicocli")
+    )
+
+# ✅ Buena práctica - encadenar con archetype
+def get_cliente_df(self) -> DataFrame:
+    src = self._reader.read(
+        table="M_CLIENTE",
+        schema=self.prm_spark_esquema_udv_int,
+        catalog=self.catalogo,
+        fields=["codclavepartycli", "codclaveunicocli", "flgregeliminadofuente"]
+    ).filter(
+        col("flgregeliminadofuente") == "N"
+    ).select(
+        col("codclavepartycli"),
+        col("codclaveunicocli")
+    )
+
+    return src
+
+# ✅ Buena práctica - encadenar con spark.read.table en notebook
+def get_cliente_df() -> DataFrame:
+    src = spark.read.table("catalog_lhcl_prod_bcp.schema.M_CLIENTE").filter(
+        col("flgregeliminadofuente") == "N"
+    ).select(
+        col("codclavepartycli"),
+        col("codclaveunicocli")
+    )
+
+    return src
+```
 
 ## 9. Persistencia en memoria/disk
 1. **Primera opción:** no usar `persist()` / `cache()` salvo necesidad probada.  
@@ -144,6 +207,175 @@ vals = df.agg(F.collect_list("col").alias("vals")).first().vals
 
 ---
 
+## 14. Escritura de datos y modos de persistencia
+- Usa el modo correcto según el caso de uso:
+  - **`append`**: Agregar nuevos registros sin sobrescribir
+  - **`overwrite`**: Sobrescribir completamente la partición/tabla
+  - **`merge`**: Cuando el código original usa merge/upsert, respeta ese comportamiento
+- **NO convertir** operaciones `merge` del código original en `overwrite` - mantén la semántica original
+
+```python
+# ❌ Mala práctica - cambiar merge por overwrite sin justificación
+# Si el notebook original usa merge, NO cambiar a overwrite
+df.write.mode("overwrite").insertInto("tabla")
+
+# ✅ Buena práctica - respetar el modo original
+# Si el notebook usa merge, mantener merge o usar operación equivalente
+```
+
+## 15. Agregaciones con groupBy
+- En `groupBy()` deben ir **SOLO los campos dimensionales** (sin agregaciones)
+- En `.agg()` deben ir **SOLO los campos agregados** (funciones como sum, count, max, etc.)
+- En el `.select()` final deben ir **TODOS** los campos (dimensionales, literales y agregaciones)
+- **NO duplicar** campos entre `groupBy` y `agg`
+
+```python
+# ❌ Mala práctica - duplicar campos en groupBy y agg
+df.groupBy("cl.codinternocomputacional", "cl.codclavepartycli", "cl.tiprolcli") \
+  .agg(
+    lit("DEU").alias("grupoindicador"),
+    lit("FIDESI").alias("codindicador"),
+    col("cl.codinternocomputacional").alias("codinternocomputacional"),
+    col("cl.codclavepartycli").alias("codclavepartycli"),
+    col("cl.tiprolcli").alias("tiprolcli")
+  )
+
+# ✅ Buena práctica - campos dimensionales en groupBy, agregaciones en agg, todos en select
+df.groupBy(
+    col("cl.codinternocomputacional"),
+    col("cl.codclavepartycli"),
+    col("cl.tiprolcli")
+).agg(
+    spark_count(col("canc.codopetrx")).alias("numoper"),
+    spark_sum(
+        when(col("colo.codmoneda") == "0001", col("canc.mtotrx"))
+        .otherwise(col("canc.mtotrx") * col("tc.mtocambiomonedaorigenmonedadestino"))
+    ).alias("monto")
+).select(
+    col("codinternocomputacional"),
+    col("codclavepartycli"),
+    col("tiprolcli"),
+    lit("DEU").alias("grupoindicador"),
+    lit("FIDESI").alias("codindicador"),
+    col("numoper"),
+    col("monto"),
+    lit("1").alias("tip_transaccion")
+)
+```
+
+## 16. Nombres de campos y DataFrames
+- **NO agregar espacios** en blanco en nombres de campos
+- **NO cambiar nombres** de campos del código original (ej: no cambiar "fectipcambio" por "fectipcam bio")
+- **NO agregar/quitar letras** a nombres de campos (ej: no cambiar "destipclasifinternatipcambio" por "destipclasifinternatipocambio")
+- Cada **DataFrame debe tener un nombre único** en todo el script
+- Usa **sufijos correlativos** (_1, _2, _base, _filtered, etc.) para diferenciar DataFrames derivados del mismo origen
+
+```python
+# ❌ Mala práctica - nombres con espacios o incorrectos
+col("fectipcam bio")  # Espacio en blanco
+col("destipclasifinternatipcam bio")  # Espacio en blanco
+col("destipclasifinternatipocambio")  # Letra 'o' agregada
+
+# ✅ Buena práctica - nombres exactos del esquema
+col("fectipcambio")
+col("destipclasifinternatipcambio")
+
+# ❌ Mala práctica - reutilizar nombres de DataFrames
+df = spark.read.table("tabla1")
+# ... procesamiento ...
+df = spark.read.table("tabla2")  # ⚠️ Conflicto de nombres
+
+# ✅ Buena práctica - nombres únicos con sufijos descriptivos
+df_tabla1 = spark.read.table("tabla1")
+df_tabla1_filtered = df_tabla1.filter(col("codmes") == codmes_actual)
+df_tabla2 = spark.read.table("tabla2")
+df_tabla2_base = df_tabla2.select("campo1", "campo2")
+```
+
+## 17. Parámetros en funciones
+- **NO reutilizar** el mismo parámetro para filtrar múltiples campos diferentes
+- Cada campo que requiere un valor de filtro debe tener su propio parámetro con nombre descriptivo
+
+```python
+# ❌ Mala práctica - reutilizar parámetro para campos diferentes
+def build_campania_df(codcampania: str):
+    return df.filter(
+        (col("codcampaniavdi") == codcampania) &  # ⚠️ Mismo parámetro para ambos
+        (col("codfuenteexterna") == codcampania)
+    )
+
+# ✅ Buena práctica - parámetros específicos por campo
+def build_campania_df(codcampania_vdi: str, cod_fuente_externa: str):
+    return df.filter(
+        (col("codcampaniavdi") == codcampania_vdi) &
+        (col("codfuenteexterna") == cod_fuente_externa)
+    )
+
+# O si ambos usan el mismo valor, ser explícito al invocar
+def build_campania_df(codcampania_vdi: str, cod_fuente_externa: str):
+    return df.filter(...)
+
+# Invocación explícita
+result = build_campania_df(
+    codcampania_vdi="FEVENENDG",
+    cod_fuente_externa="FEVENENDG"
+)
+```
+
+## 18. Atributo fields en lecturas
+- Si usas el parámetro `fields` en `self._reader.read()`, **DEBE contener una lista explícita** de nombres de columnas
+- **NUNCA** usar `fields=None` - esto genera error
+- Si necesitas todas las columnas, **omite el parámetro `fields`** completamente
+
+```python
+# ❌ Mala práctica - fields=None genera error
+df = self._reader.read(
+    table="ME_DESINDICADORPERFILTR",
+    schema=self.prm_spark_esquema_edv_planmayorista_001,
+    catalog=self.catalogo,
+    fields=None  # ⚠️ ERROR
+)
+
+# ✅ Buena práctica opción 1 - listar campos explícitos
+df = self._reader.read(
+    table="ME_DESINDICADORPERFILTR",
+    schema=self.prm_spark_esquema_edv_planmayorista_001,
+    catalog=self.catalogo,
+    fields=["codclavepartycli", "fecdia", "codproductovdi"]
+)
+
+# ✅ Buena práctica opción 2 - omitir fields si necesitas todas las columnas
+df = self._reader.read(
+    table="ME_DESINDICADORPERFILTR",
+    schema=self.prm_spark_esquema_edv_planmayorista_001,
+    catalog=self.catalogo
+)
+```
+
+## 19. Conversión de lógicas CASE WHEN extensas
+- **SIEMPRE** convertir **TODAS** las condiciones CASE WHEN, sin importar cuántas sean
+- **NO omitir** condiciones con comentarios como "# ... resto de condiciones"
+- Si hay 50, 100 o más condiciones, **convertir las 50, 100 o más**
+- Usar el patrón `when(...).when(...).otherwise(...)` de PySpark
+
+```python
+# ❌ Mala práctica - omitir condiciones
+when(col("campo") == "A", "resultado_A") \
+.when(col("campo") == "B", "resultado_B") \
+# ... resto de condiciones  ⚠️ NO HACER ESTO
+
+# ✅ Buena práctica - todas las condiciones completas
+when(col("campo") == "A", "resultado_A") \
+.when(col("campo") == "B", "resultado_B") \
+.when(col("campo") == "C", "resultado_C") \
+.when(col("campo") == "D", "resultado_D") \
+# ... continuar hasta la última condición
+.when(col("campo") == "Z", "resultado_Z") \
+.otherwise(None)
+```
+
+---
+
 ## Resumen de prácticas
 
 | Práctica a evitar | Práctica recomendada |
@@ -152,10 +384,19 @@ vals = df.agg(F.collect_list("col").alias("vals")).first().vals
 | `DISTINCT()` | `dropDuplicates(subset)` |
 | Hard‑code de fechas | Parámetros dinámicos al inicio del script |
 | Joins sin alias en columnas compartidas | Alias explícitos + `col("alias.columna")` |
+| Joins sin select posterior | Siempre incluir `.select()` después de join |
 | `on="columna"` con columnas compartidas | Condiciones explícitas con alias |
 | Cadena de DataFrames temporales | Transformaciones encadenadas |
 | `cache()` sin justificación | `persist()` + `unpersist()` cuando aplique |
 | `count()` / `collect()` | Métodos paralelos (`first`, agregaciones) |
 | `join` repetido o sin filtros | `broadcast()` + filtros tempranos |
 | `rdd.flatMap` para coleccionar valores | `collect_list` |
+| Cambiar `merge` por `overwrite` | Respetar modo original del código |
+| Duplicar campos en `groupBy` y `agg` | Dimensionales en `groupBy`, agregaciones en `agg` |
+| Nombres de campos con espacios | Usar nombres exactos sin espacios |
+| Nombres de DataFrames duplicados | Nombres únicos con sufijos descriptivos |
+| Reutilizar parámetros para campos distintos | Parámetros específicos por campo |
+| `fields=None` en lecturas | Listar campos explícitos u omitir `fields` |
+| Omitir condiciones CASE WHEN | Convertir TODAS las condiciones completas |
+| Lectura separada de filter/select | Encadenar `.read().filter().select()` y retornar al final |
 ```

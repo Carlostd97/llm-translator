@@ -1,0 +1,56 @@
+[
+  {
+    "Tabla Fuente": "catalog_lhcl_prod_bcp.bcp_ddv_cmaplamay_infoclimay_vu.hm_clienteplamay",
+    "Alias": [
+      "CLI"
+    ],
+    "Tipo de Participación": "FROM principal en CLIENTES_PERFIL()",
+    "Filtros": "WHERE CLI.codmes = {{vMaxCodmes}} | Condiciones JOIN: INNER JOIN c...lplamay ON jer.codmes=cli.codmes AND CLI.codsector=JER.codsector",
+    "Advertencias": "Tabla utilizada para obtener información de clientes. Se aplica ...N a desbcasectoristaajustado y TRIM() a codinternocomputacional."
+  },
+  {
+    "Tabla Fuente": "catalog_lhcl_prod_bcp.bcp_ddv_cmaplamay_infoclimay_vu.hm_jerarquiafuncionalplamay",
+    "Alias": [
+      "jer"
+    ],
+    "Tipo de Participación": "INNER JOIN en CLIENTES_PERFIL()",
+    "Filtros": "",
+    "Advertencias": "Tabla utilizada para obtener información de jerarquía de clientes en la función CLIENTES_PERFIL"
+  },
+  {
+    "Tabla Fuente": "catalog_lhcl_prod_bcp.bcp_udv_int_vu.h_tipocambio",
+    "Alias": [
+      "TC"
+    ],
+    "Tipo de Participación": "LEFT JOIN en CTE_SAVING() para conversión de moneda",
+    "Filtros": "WHERE TC.FECCAMBIO = {{vFecFinMes}}",
+    "Advertencias": "Depende de la disponibilidad de tipo de cambio para la fecha especificada"
+  },
+  {
+    "Tabla Fuente": "catalog_lhcl_prod_bcp.bcp_udv_int_vu.h_transaccioncuentadeposito",
+    "Alias": [
+      "SAV"
+    ],
+    "Tipo de Participación": "FROM principal en CTE_SAVING() y demás CTEs",
+    "Filtros": "WHERE fecrutina BETWEEN {{vFecIniMes}} AND {{vFecFinMes}} AND flgetlreporte = 'N'",
+    "Advertencias": "Tabla principal de transacciones. Tiene filtros de fecha y flag de reporte"
+  },
+  {
+    "Tabla Fuente": "catalog_lhcl_prod_bcp.bcp_udv_int_vu.h_cuentadeposito",
+    "Alias": [
+      "CD"
+    ],
+    "Tipo de Participación": "INNER JOIN con h_transaccioncuentadeposito en CTE_SAVING()",
+    "Filtros": "",
+    "Advertencias": "Tabla intermediaria para relacionar transacciones con cuentas"
+  },
+  {
+    "Tabla Fuente": "catalog_lhcl_prod_bcp.bcp_udv_int_vu.h_cuentafinanciera",
+    "Alias": [
+      "CF"
+    ],
+    "Tipo de Participación": "INNER JOIN con m_cuentafinanciera",
+    "Filtros": "",
+    "Advertencias": "Tabla utilizada para obtener información financiera de la cuenta"
+  }
+]

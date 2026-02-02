@@ -3,6 +3,8 @@ import os
 from datetime import datetime
 from loguru import logger
 from typing import Optional
+import threading
+import time
 
 from services.graphs.translation_graph import sql_to_pyspark_graph
 from models.translation import TranslationRequest
@@ -451,9 +453,30 @@ if "processing_error" not in st.session_state:
 if not check_environment():
     st.stop()
 
-# File upload section
-st.markdown("## 📁 Subir Archivo")
+# Configuration Section
+st.markdown("## ⚙️ Configuración")
 
+col_config1, col_config2 = st.columns(2)
+
+with col_config1:
+    use_expops_flow = st.toggle(
+        "🎯 Flujo ExpOps",
+        value=True,
+        help="Usa ejemplo de campaña con tabla de rejectados y lógica ExpOps"
+    )
+
+with col_config2:
+    generate_scope_doc = st.toggle(
+        "📊 Generar Documento de Alcance",
+        value=False,
+        help="Genera documento de trazabilidad (Excel) con lineage columna y tabla"
+    )
+
+# File upload section
+st.markdown("## 📁 Subir Archivos")
+
+# Primary file upload (SQL/PySpark for translation)
+st.markdown("### Código a traducir")
 col1, col2 = st.columns([2, 1])
 
 with col1:
@@ -461,6 +484,7 @@ with col1:
         "Selecciona tu archivo SQL o PySpark",
         type=["sql", "py"],
         help="Soporta archivos .sql para traducción y .py para refactorización",
+        key="main_file"
     )
 
 with col2:
@@ -474,6 +498,42 @@ with col2:
         )
         uploaded_file.seek(0)  # Reset file pointer
 
+# Conditional inputs for scope document generation
+show_create_table_content = None
+table_name = None
+archetype_code_input_content = None
+
+if generate_scope_doc:
+    st.markdown("### Inputs para Documento de Alcance")
+
+    col_scope1, col_scope2 = st.columns(2)
+
+    with col_scope1:
+        show_create_table_file = st.file_uploader(
+            "📋 SHOW CREATE TABLE (requerido)",
+            type=["txt", "sql"],
+            help="DDL de la tabla destino para análisis de trazabilidad",
+            key="show_create_table"
+        )
+        if show_create_table_file:
+            show_create_table_content = show_create_table_file.read().decode("utf-8")
+
+    with col_scope2:
+        archetype_code_input_file = st.file_uploader(
+            "📄 Código Archetype (opcional)",
+            type=["py"],
+            help="Si ya tienes un archetype generado, puedes usarlo directamente para generar solo el documento de alcance",
+            key="archetype_input"
+        )
+        if archetype_code_input_file:
+            archetype_code_input_content = archetype_code_input_file.read().decode("utf-8")
+
+    table_name = st.text_input(
+        "🏷️ Nombre de tabla destino (opcional)",
+        placeholder="catalog.schema.table_name",
+        help="Nombre completo de la tabla destino (catalog.schema.table)"
+    )
+
 # Email input (optional)
 email = st.text_input(
     "📧 Email (opcional)",
@@ -482,26 +542,52 @@ email = st.text_input(
 )
 
 # Processing section
-if uploaded_file is not None:
+# Determine what processing is possible
+can_process_translation = uploaded_file is not None
+can_process_scope_only = (
+    generate_scope_doc
+    and show_create_table_content is not None
+    and archetype_code_input_content is not None
+    and uploaded_file is None
+)
+can_process = can_process_translation or can_process_scope_only
 
-    # Reset states when new file is uploaded
-    if st.session_state.get("last_file_name") != uploaded_file.name:
+if can_process:
+
+    # Reset states when configuration changes
+    current_config = f"{uploaded_file.name if uploaded_file else 'none'}_{use_expops_flow}_{generate_scope_doc}"
+    if st.session_state.get("last_config") != current_config:
         st.session_state.processing_complete = False
         st.session_state.processing_results = None
         st.session_state.processing_error = None
-        st.session_state.last_file_name = uploaded_file.name
+        st.session_state.last_config = current_config
 
     # Process button
-    if st.button("🚀 Procesar Archivo", type="primary", use_container_width=True):
+    button_label = "🚀 Procesar Archivo" if can_process_translation else "📊 Generar Documento de Alcance"
+    if st.button(button_label, type="primary", use_container_width=True):
 
         try:
-            # Read file content
-            file_content = uploaded_file.read().decode("utf-8")
-            file_extension = os.path.splitext(uploaded_file.name)[1].lower()
-            file_type = "sql" if file_extension == ".sql" else "py"
+            # Validate inputs based on processing mode
+            if can_process_translation:
+                # Read file content
+                file_content = uploaded_file.read().decode("utf-8")
+                file_extension = os.path.splitext(uploaded_file.name)[1].lower()
+                file_type = "sql" if file_extension == ".sql" else "py"
 
-            if not file_content.strip():
-                st.error("❌ El archivo está vacío")
+                if not file_content.strip():
+                    st.error("❌ El archivo está vacío")
+                    st.stop()
+            elif can_process_scope_only:
+                # Only generating scope document from archetype
+                file_content = archetype_code_input_content
+                file_type = "py"
+            else:
+                st.error("❌ Configuración inválida")
+                st.stop()
+
+            # Validate scope document inputs if enabled
+            if generate_scope_doc and not show_create_table_content:
+                st.error("❌ Se requiere el archivo SHOW CREATE TABLE para generar el documento de alcance")
                 st.stop()
 
             # Create request
@@ -509,6 +595,11 @@ if uploaded_file is not None:
                 file_content=file_content,
                 file_type=file_type,
                 email=email if email.strip() else None,
+                use_expops_flow=use_expops_flow,
+                generate_scope_doc=generate_scope_doc,
+                show_create_table=show_create_table_content,
+                table_name=table_name if table_name and table_name.strip() else None,
+                archetype_code_input=archetype_code_input_content if can_process_scope_only else None,
             )
 
             # Progress tracking
@@ -527,24 +618,107 @@ if uploaded_file is not None:
                 "complexity_evaluation": None,
                 "optimized_sql": None,
                 "pyspark_code": None,
+                "archetype_code": None,
                 "error_message": None,
-                "processing_metadata": {},
+                "processing_metadata": {
+                    "use_expops_flow": request.use_expops_flow,
+                    "generate_scope_doc": request.generate_scope_doc,
+                    "show_create_table": request.show_create_table,
+                    "table_name": request.table_name,
+                    "archetype_code_input": request.archetype_code_input,
+                },
                 "final_result": None,
             }
 
-            logger.info(f"Processing {file_type} file: {uploaded_file.name}")
+            logger.info(f"Processing {file_type} file: {uploaded_file.name if uploaded_file else 'archetype input'}")
 
-            # Update progress
-            status_text.text("🔄 Inicializando procesamiento...")
-            progress_bar.progress(10)
+            # Determine expected steps based on configuration
+            expected_steps = []
 
-            # Run the graph
-            status_text.text("🧠 Ejecutando agentes IA...")
-            progress_bar.progress(30)
+            if request.file_type == "sql":
+                expected_steps = [
+                    ("entry_point", "🚀 Inicializando proceso"),
+                    ("complexity_evaluation", "🔍 Evaluando complejidad del código"),
+                    ("sql_optimization", "⚡ Optimizando consulta SQL para Databricks"),
+                    ("pyspark_translation", "🐍 Convirtiendo SQL a PySpark DataFrame API"),
+                    ("archetype_alignment", f"🏗️ Alineando al arquetipo corporativo{' ExpOps' if request.use_expops_flow else ''}"),
+                ]
+            else:  # .py file
+                expected_steps = [
+                    ("entry_point", "🚀 Inicializando proceso"),
+                    ("complexity_evaluation", "🔍 Analizando código PySpark"),
+                    ("pyspark_translation", "🔄 Refactorizando código PySpark"),
+                    ("archetype_alignment", f"🏗️ Alineando al arquetipo corporativo{' ExpOps' if request.use_expops_flow else ''}"),
+                ]
 
-            result = sql_to_pyspark_graph.invoke(initial_state)
+            if request.generate_scope_doc:
+                expected_steps.append(("lineage_generation", "📊 Generando documento de trazabilidad"))
 
-            progress_bar.progress(90)
+            total_steps = len(expected_steps)
+
+            # Container for results from thread
+            result_container = {"result": None, "error": None, "completed": False}
+
+            # Function to run graph in thread
+            def run_graph():
+                try:
+                    result_container["result"] = sql_to_pyspark_graph.invoke(initial_state)
+                    result_container["completed"] = True
+                except Exception as e:
+                    result_container["error"] = str(e)
+                    result_container["completed"] = True
+
+            # Start graph execution in background thread
+            graph_thread = threading.Thread(target=run_graph, daemon=True)
+            graph_thread.start()
+
+            # Monitor progress with simulated steps
+            step_durations = {
+                "entry_point": 1.0,
+                "complexity_evaluation": 3.0,
+                "sql_optimization": 4.0,
+                "pyspark_translation": 5.0,
+                "archetype_alignment": 6.0,
+                "lineage_generation": 4.0,
+            }
+
+            current_step = 0
+            for step_key, step_name in expected_steps:
+                # Update UI
+                progress_percent = int((current_step / total_steps) * 95)  # Max 95% until complete
+                status_text.markdown(f"**Paso {current_step + 1}/{total_steps}:** {step_name}")
+                progress_bar.progress(progress_percent)
+
+                # Wait for this step's estimated duration or until graph completes
+                duration = step_durations.get(step_key, 2.0)
+                start_time = time.time()
+
+                while time.time() - start_time < duration:
+                    if result_container["completed"]:
+                        break
+                    time.sleep(0.1)
+
+                current_step += 1
+
+                # If graph completed early, break out
+                if result_container["completed"]:
+                    break
+
+            # Wait for thread to complete
+            graph_thread.join()  # No timeout - wait until completion
+
+            # Check for errors
+            if result_container["error"]:
+                raise Exception(result_container["error"])
+
+            if not result_container["completed"]:
+                raise Exception("Processing failed to complete")
+
+            result = result_container["result"]
+
+            # Final update
+            progress_bar.progress(100)
+            status_text.markdown("✅ **Procesamiento completado exitosamente**")
 
             # Check for errors
             if result.get("current_step") == "error":
@@ -607,7 +781,7 @@ if st.session_state.processing_complete and st.session_state.processing_results:
         metadata = result.get("processing_metadata", {})
         st.markdown(
             f"""
-        **Archivo:** {uploaded_file.name}
+        **Archivo:** {uploaded_file.name if uploaded_file else 'Archetype Input'}
         **Tipo:** {result.get("file_type", "").upper()}
         **Pasos completados:** ✅ Complejidad {'✅ Optimización' if result.get('optimized_sql') else ''} ✅ PySpark ✅ Arquetipo
         """
@@ -637,22 +811,36 @@ if st.session_state.processing_complete and st.session_state.processing_results:
 
     # Download buttons for final code
     st.markdown("### 📥 Descargas Disponibles")
-    
+
     pyspark_code = result.get("pyspark_code", "")
     archetype_code = result.get("archetype_code", "")
-    
+    lineage_excel_data = result.get("lineage_excel_data", None)
+
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    filename_base = os.path.splitext(uploaded_file.name)[0]
-    
+    filename_base = os.path.splitext(uploaded_file.name)[0] if uploaded_file else "output"
+
     # Prepare common metadata for headers
     complexity = result.get("complexity_evaluation", {})
     translation_notes = result.get("processing_metadata", {}).get("translation_notes", "")
     alignment_notes = result.get("processing_metadata", {}).get("alignment_notes", "")
-    
-    col1, col2 = st.columns(2)
-    
-    with col1:
-        if pyspark_code:
+    table_name_result = result.get("processing_metadata", {}).get("table_name", "table")
+
+    # Layout columns based on what's available
+    num_outputs = sum([bool(pyspark_code), bool(archetype_code), bool(lineage_excel_data)])
+
+    if num_outputs == 3:
+        col1, col2, col3 = st.columns(3)
+        cols = [col1, col2, col3]
+    elif num_outputs == 2:
+        col1, col2 = st.columns(2)
+        cols = [col1, col2]
+    else:
+        cols = [st.container()]
+
+    col_idx = 0
+
+    if pyspark_code:
+        with cols[col_idx]:
             # PySpark download
             pyspark_header = f'''"""
 Complexity Evaluation:
@@ -665,39 +853,50 @@ Translation Notes:
 '''
             pyspark_final_code = pyspark_header + pyspark_code
             st.download_button(
-                label="⬇️ Download final PySpark",
+                label="⬇️ Download PySpark",
                 data=pyspark_final_code,
-                file_name=f"pyspark_{timestamp}.py",
+                file_name=f"{filename_base}_pyspark_{timestamp}.py",
                 mime="text/x-python",
                 use_container_width=True,
             )
-        else:
-            st.info("PySpark code not available")
-    
-    with col2:
-        if archetype_code:
+        col_idx += 1
+
+    if archetype_code:
+        with cols[col_idx]:
             # Archetype download
             archetype_header = f'''"""
 Alignment Notes:
 {alignment_notes}
+
+Use ExpOps Flow: {result.get("processing_metadata", {}).get("use_expops_flow", False)}
 """
 
 '''
             archetype_final_code = archetype_header + archetype_code
             st.download_button(
-                label="⬇️ Download final Archetype",
+                label="⬇️ Download Archetype",
                 data=archetype_final_code,
-                file_name=f"archetype_{timestamp}.py",
+                file_name=f"{filename_base}_archetype_{timestamp}.py",
                 mime="text/x-python",
                 use_container_width=True,
             )
-        else:
-            st.info("Archetype code not available")
+        col_idx += 1
 
-    if pyspark_code or archetype_code:
+    if lineage_excel_data:
+        with cols[col_idx]:
+            # Excel lineage document download
+            st.download_button(
+                label="📊 Download Documento de Alcance",
+                data=lineage_excel_data,
+                file_name=f"lineage_{table_name_result}_{timestamp}.xlsx",
+                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                use_container_width=True,
+            )
+
+    if pyspark_code or archetype_code or lineage_excel_data:
         st.success(f"🎉 **Procesamiento completado exitosamente!**")
     else:
-        st.error("❌ No se pudo generar el código final")
+        st.error("❌ No se pudo generar ningún output")
 
 # Error handling
 elif st.session_state.processing_error:

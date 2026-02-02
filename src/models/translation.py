@@ -20,6 +20,15 @@ class TranslationRequest(BaseModel):
     file_content: str = Field(description="SQL or PySpark code content")
     file_type: Literal["sql", "py"] = Field(description="Type of file being processed")
     email: Optional[str] = Field(None, description="User email for notifications")
+
+    # Configuration toggles
+    use_expops_flow: bool = Field(default=True, description="Use ExpOps flow with campaign archetype and rejected records")
+    generate_scope_doc: bool = Field(default=False, description="Generate scope traceability document (Excel)")
+
+    # Optional inputs for scope document generation
+    show_create_table: Optional[str] = Field(None, description="SHOW CREATE TABLE DDL for lineage analysis")
+    table_name: Optional[str] = Field(None, description="Full table name (catalog.schema.table)")
+    archetype_code_input: Optional[str] = Field(None, description="Pre-generated archetype code for lineage analysis")
     
 
 class TranslationResult(BaseModel):
@@ -31,6 +40,12 @@ class TranslationResult(BaseModel):
     archetype_code: Optional[str] = Field(None, description="Archetype-aligned PySpark code")
     timestamp: datetime = Field(default_factory=datetime.now, description="Processing timestamp")
     processing_notes: Optional[str] = Field(None, description="Additional processing notes")
+
+    # Lineage analysis results (optional)
+    lineage_excel_data: Optional[bytes] = Field(None, description="Excel file data for scope document")
+    lineage_json: Optional[dict] = Field(None, description="JSON lineage analysis results")
+    column_lineage: Optional[list] = Field(None, description="Column-level lineage traceability")
+    table_lineage: Optional[list] = Field(None, description="Table-level lineage traceability")
 
 
 class ProcessingState(BaseModel):

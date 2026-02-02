@@ -3,7 +3,7 @@ from langchain_core.messages import AIMessage
 from loguru import logger
 from typing import Dict, Any
 
-from services.states import TranslationState
+from services.states import TranslationState, LineageState
 from services.chains.complexity_chain import create_complexity_evaluation_chain
 from services.chains.sql_optimization_chain import create_sql_optimization_chain
 from services.chains.pyspark_translation_chain import create_pyspark_translation_chain
@@ -12,12 +12,14 @@ from services.tools.complexity_evaluator import process_complexity_evaluation_no
 from services.tools.sql_optimizer import process_sql_optimization_node
 from services.tools.pyspark_translator import process_pyspark_translation_node
 from services.tools.archetype_aligner import process_archetype_alignment_node
+from services.graphs.lineage_graph import lineage_guardian_graph
+from utils.excel_generator import generate_lineage_excel
 
-# Create chains
+# Create chains (archetype chain will be created dynamically based on use_expops_flow)
 complexity_chain = create_complexity_evaluation_chain()
 sql_optimization_chain = create_sql_optimization_chain()
 pyspark_translation_chain = create_pyspark_translation_chain()
-archetype_alignment_chain = create_archetype_alignment_chain()
+# archetype_alignment_chain created dynamically in archetype_alignment_node
 
 
 
@@ -163,8 +165,15 @@ def archetype_alignment_node(state: TranslationState) -> Dict[str, Any]:
         # Get the PySpark code from state
         pyspark_code = state.get("pyspark_code", "")
 
+        # Get use_expops_flow from processing metadata
+        use_expops_flow = state.get("processing_metadata", {}).get("use_expops_flow", True)
+        logger.info(f"Using ExpOps flow: {use_expops_flow}")
+
+        # Create chain dynamically based on configuration
+        archetype_chain = create_archetype_alignment_chain(use_expops_flow=use_expops_flow)
+
         # Invoke the archetype alignment chain (returns Pydantic object)
-        result = archetype_alignment_chain.invoke({"pyspark_code": pyspark_code})
+        result = archetype_chain.invoke({"pyspark_code": pyspark_code})
         logger.info(f"Archetype alignment result: {result}")
 
         # Return dictionary with updated fields for LangGraph to merge
@@ -217,12 +226,97 @@ def route_after_pyspark_translation(state: TranslationState) -> str:
         return END
 
 
-def route_after_archetype_alignment(state: TranslationState) -> str:
-    """Route to completion after archetype alignment"""
-    current_step = state.get("current_step", "")
+def lineage_generation_node(state: TranslationState) -> Dict[str, Any]:
+    """Generate scope traceability document (Excel) using lineage analysis"""
+    logger.info("Generating scope traceability document")
 
-    if current_step == "completed":
-        return END
+    try:
+        # Get required inputs from processing_metadata
+        metadata = state.get("processing_metadata", {})
+        show_create_table = metadata.get("show_create_table", "")
+        table_name = metadata.get("table_name", "")
+
+        # Determine source code:
+        # 1. If archetype_code_input was provided, use it
+        # 2. Otherwise, use the generated archetype_code
+        archetype_code_input = metadata.get("archetype_code_input")
+        source_code = archetype_code_input if archetype_code_input else state.get("archetype_code", "")
+
+        if not show_create_table or not source_code:
+            logger.warning("Missing inputs for lineage generation - skipping")
+            return {
+                "current_step": "completed",
+                "messages": [AIMessage(content="⚠️ Lineage document skipped: missing SHOW CREATE TABLE or source code")]
+            }
+
+        # Prepare lineage state
+        lineage_state: LineageState = {
+            "show_create_table": show_create_table,
+            "source_code": source_code,
+            "code_type": "pyspark",  # We always analyze PySpark archetype code
+            "table_name": table_name,
+            "messages": [],
+            "current_step": "initial",
+            "dialog_state": "initial",
+            "waiting_for_response": False,
+            "schema_analysis": None,
+            "code_analysis": None,
+            "column_lineage": None,
+            "table_lineage": None,
+            "lineage_json": None,
+            "lineage_result": None,
+            "error_message": None,
+            "processing_metadata": {},
+            "final_result": None,
+        }
+
+        # Invoke lineage graph
+        logger.info("Invoking lineage guardian graph")
+        lineage_result = lineage_guardian_graph.invoke(lineage_state)
+
+        # Check for errors
+        if lineage_result.get("current_step") == "error":
+            error_msg = lineage_result.get("error_message", "Unknown error")
+            logger.error(f"Lineage generation failed: {error_msg}")
+            return {
+                "messages": [AIMessage(content=f"⚠️ Error en generación de documento de alcance: {error_msg}")],
+                "current_step": "completed"
+            }
+
+        # Generate Excel file
+        lineage_json = lineage_result.get("lineage_json", {})
+        excel_data = generate_lineage_excel(lineage_json)
+
+        # Update state with lineage results
+        current_messages = state.get("messages", [])
+        current_messages.append(
+            AIMessage(content="📊 **Documento de Alcance Generado Exitosamente**\n\nEl documento Excel de trazabilidad está listo para descargar.")
+        )
+
+        return {
+            "messages": current_messages,
+            "lineage_excel_data": excel_data.getvalue(),
+            "lineage_json": lineage_json,
+            "column_lineage": lineage_result.get("column_lineage", []),
+            "table_lineage": lineage_result.get("table_lineage", []),
+            "current_step": "completed"
+        }
+
+    except Exception as e:
+        logger.error(f"Error in lineage generation: {e}")
+        return {
+            "messages": [AIMessage(content=f"❌ Error en generación de documento: {str(e)}")],
+            "current_step": "completed"
+        }
+
+
+def route_after_archetype_alignment(state: TranslationState) -> str:
+    """Route to lineage generation or completion after archetype alignment"""
+    # Check if we should generate scope document
+    generate_scope_doc = state.get("processing_metadata", {}).get("generate_scope_doc", False)
+
+    if generate_scope_doc:
+        return "lineage_generation"
     else:
         return END
 
@@ -243,6 +337,7 @@ def build_translation_graph():
     workflow.add_node("pyspark_translation_processor", process_pyspark_translation_node)
     workflow.add_node("archetype_alignment", archetype_alignment_node)
     workflow.add_node("archetype_alignment_processor", process_archetype_alignment_node)
+    workflow.add_node("lineage_generation", lineage_generation_node)
 
     # Add edges
     workflow.add_edge(START, "entry_point")
@@ -273,8 +368,11 @@ def build_translation_graph():
     # Archetype alignment flow
     workflow.add_edge("archetype_alignment", "archetype_alignment_processor")
     workflow.add_conditional_edges(
-        "archetype_alignment_processor", route_after_archetype_alignment, [END]
+        "archetype_alignment_processor", route_after_archetype_alignment, ["lineage_generation", END]
     )
+
+    # Lineage generation flow (optional)
+    workflow.add_edge("lineage_generation", END)
 
     return workflow.compile()
 

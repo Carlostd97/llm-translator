@@ -1,0 +1,19 @@
+-	Show create table
+CREATE TABLE catalog_lhcl_prod_bcp.bcp_edv_planmayorista_001.dtr_ptrans_mart_transacciones_v2 (
+ codclavecic VARCHAR(90),
+ clasriesgosbs VARCHAR(90),
+  codsegmento VARCHAR(90),
+  banca VARCHAR(90),
+  flgagente VARCHAR(90),
+  codindicador VARCHAR(90),
+  tip_transaccion VARCHAR(90),
+  numoper VARCHAR(90),
+  monto DECIMAL(31,14),
+  fecrutina DATE,
+  fecactualizacionregistro TIMESTAMP,
+  tipfrecuenciaregistro VARCHAR(1),
+  codmes INT,
+  codinternocomputacional VARCHAR(30),
+  grupoindicador VARCHAR(30))
+USING delta
+PARTITIONED BY (codmes, grupoindicador)

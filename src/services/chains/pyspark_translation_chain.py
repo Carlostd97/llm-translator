@@ -108,6 +108,58 @@ Si respondiste NO a alguna pregunta: REHACE el código completo.
 - Uniones con `unionAll` y **columnas alineadas**; castea métricos a `Decimal(21,4)` y enteros a `IntegerType` cuando aplique.
 - Lecturas con **filtros tempranos** y `select` de columnas estrictamente necesarias; **no** re-leer la misma tabla.
 - Escritura final con `.insertInto(<tabla_destino>)`.
+- **SIEMPRE incluir `.select()` después de joins** con campos únicos y alias para evitar duplicados heredados.
+
+[ERRORES CRÍTICOS A EVITAR - Feedback de Producción]
+
+❌ **ERROR 1: Merge vs Overwrite**
+- NO cambiar operaciones `merge` del código original a `overwrite`
+- Respetar el modo de escritura original
+
+❌ **ERROR 2: Agregaciones con groupBy**
+- En `groupBy()`: SOLO campos dimensionales (sin agregaciones)
+- En `.agg()`: SOLO funciones de agregación (spark_sum, spark_count, spark_max, etc.)
+- En `.select()` final: TODOS (dimensionales + literales + agregaciones)
+- NO duplicar campos entre groupBy y agg
+
+```python
+# ✅ Correcto
+df.groupBy(
+    col("cl.codinternocomputacional"),
+    col("cl.codclavepartycli")
+).agg(
+    spark_count(col("canc.codopetrx")).alias("numoper"),
+    spark_sum(col("canc.mtotrx")).alias("monto")
+).select(
+    col("codinternocomputacional"),
+    col("codclavepartycli"),
+    lit("DEU").alias("grupoindicador"),
+    col("numoper"),
+    col("monto")
+)
+```
+
+❌ **ERROR 3: Nombres de campos incorrectos**
+- NO agregar espacios en blanco en nombres de campos
+- NO cambiar/agregar/quitar letras a nombres existentes
+- Usar nombres EXACTOS del esquema original
+
+❌ **ERROR 4: Nombres de DataFrames duplicados**
+- Cada DataFrame debe tener nombre ÚNICO
+- Usar sufijos descriptivos: _base, _filtered, _1, _2, etc.
+
+❌ **ERROR 5: Joins sin select**
+- OBLIGATORIO incluir `.select()` después de cada join
+- Listar campos únicos con alias explícitos
+- Evitar heredar campos duplicados
+
+❌ **ERROR 6: Parámetros reutilizados**
+- NO reutilizar el mismo parámetro para filtrar campos diferentes
+- Cada campo requiere su propio parámetro
+
+❌ **ERROR 7: Omitir condiciones CASE WHEN**
+- Convertir TODAS las condiciones, sin excepciones
+- NO usar comentarios como "# ... resto de condiciones"
 
 [Verbosity/Eagerness]
 - **Pereza agentica máxima**: no hagas búsquedas ni preámbulos; responde con el código final en un único bloque.

@@ -1,0 +1,174 @@
+[
+  {
+    "Tabla Final": "catalog_lhcl_prod_bcp.bcp_edv_planmayorista_001.dtr_ptrans_mart_transacciones_v2",
+    "Columna Final": "codclavecic",
+    "Tabla(s) Fuente": [],
+    "Campo(s) Fuente": "",
+    "Expresión de Transformación": "NULL AS codclavecic",
+    "Tipo de Transformación": "Valor literal NULL con cast a varchar(90)",
+    "Joins y Filtros": "",
+    "Riesgos": "Campo siempre NULL",
+    "Notas": ""
+  },
+  {
+    "Tabla Final": "catalog_lhcl_prod_bcp.bcp_edv_planmayorista_001.dtr_ptrans_mart_transacciones_v3",
+    "Columna Final": "clasriesgosbs",
+    "Tabla(s) Fuente": [
+      "catalog_lhcl_prod_bcp.bcp_ddv_cmaplamay_infoclimay_vu.hm_clienteplamay"
+    ],
+    "Campo(s) Fuente": "destipclasifriesgobcp",
+    "Expresión de Transformación": "c.destipclasifriesgobcp AS clasriesgosbs",
+    "Tipo de Transformación": "Mapeo directo con cast a varchar(90)",
+    "Joins y Filtros": "LEFT JOIN desde CTE_SAVING a CLIENTES_PERFIL por codinternocomputacional",
+    "Riesgos": "Posibles valores NULL si no hay coincidencia en el JOIN",
+    "Notas": ""
+  },
+  {
+    "Tabla Final": "catalog_lhcl_prod_bcp.bcp_edv_planmayorista_001.dtr_ptrans_mart_transacciones_v4",
+    "Columna Final": "codsegmento",
+    "Tabla(s) Fuente": [
+      "catalog_lhcl_prod_bcp.bcp_ddv_cmaplamay_infoclimay_vu.hm_clienteplamay"
+    ],
+    "Campo(s) Fuente": "dessegmentobanca",
+    "Expresión de Transformación": "c.dessegmentobanca AS codsegmento",
+    "Tipo de Transformación": "Mapeo directo con cast a varchar(90)",
+    "Joins y Filtros": "JOIN con CLIENTES_PERFIL para obtener características del cliente",
+    "Riesgos": "Dependencia de la correcta clasificación de segmento en la tabla origen",
+    "Notas": ""
+  },
+  {
+    "Tabla Final": "catalog_lhcl_prod_bcp.bcp_edv_planmayorista_001.dtr_ptrans_mart_transacciones_v5",
+    "Columna Final": "banca",
+    "Tabla(s) Fuente": [
+      "catalog_lhcl_prod_bcp.bcp_ddv_cmaplamay_infoclimay_vu.hm_clienteplamay"
+    ],
+    "Campo(s) Fuente": "desbanca",
+    "Expresión de Transformación": "c.desbanca AS banca",
+    "Tipo de Transformación": "Mapeo directo con cast a varchar(90)",
+    "Joins y Filtros": "JOIN con CLIENTES_PERFIL",
+    "Riesgos": "Posible inconsistencia si cambia la codificación de banca en la fuente",
+    "Notas": ""
+  },
+  {
+    "Tabla Final": "catalog_lhcl_prod_bcp.bcp_edv_planmayorista_001.dtr_ptrans_mart_transacciones_v6",
+    "Columna Final": "flgagente",
+    "Tabla(s) Fuente": [],
+    "Campo(s) Fuente": "",
+    "Expresión de Transformación": "NULL AS flgagente",
+    "Tipo de Transformación": "Valor literal NULL con cast a varchar(90)",
+    "Joins y Filtros": "",
+    "Riesgos": "Campo siempre NULL",
+    "Notas": ""
+  },
+  {
+    "Tabla Final": "catalog_lhcl_prod_bcp.bcp_edv_planmayorista_001.dtr_ptrans_mart_transacciones_v7",
+    "Columna Final": "codindicador",
+    "Tabla(s) Fuente": [
+      "catalog_lhcl_prod_bcp.bcp_udv_int_vu.h_transaccioncuentadeposito"
+    ],
+    "Campo(s) Fuente": "CODOPETRX, destrx (transformados)",
+    "Expresión de Transformación": "CASE WHEN SAV.CODOPETRX LIKE 'Q%' THEN 'QTACTIVA' WHEN SAV.CODOPETRX LIKE 'QGP%' THEN 'QTACTIVAGP' WHEN SAV.CODOPETRX LIKE 'QMR%' THEN 'QTACTIVAMC' WHEN SAV.CODOPETRX LIKE 'QGPR%' THEN 'QTACTIVAGRUPAL' WHEN SAV.CODOPETRX LIKE 'QMEGRUPAL%' THEN 'QTACTIVAME' WHEN SAV.CODOPETRX LIKE 'VTAB' AND SAV.destrx LIKE '%ATNVENT%' THEN 'VENTANILLA' WHEN SAV.CODOPETRX LIKE 'VTAB' AND SAV.destrx LIKE '%EBRED%' THEN 'VENTANILLAOTRA' WHEN SAV.CODOPETRX IN ('KDKE','KDAP','KDKI') THEN 'KANTACTIVA' WHEN SAV.CODOPETRX IN ('SRAU', 'SRAQ') THEN 'SRACTIVAGP' WHEN SAV.CODOPETRX LIKE 'QRET%' THEN 'QREDACTIVA' WHEN SAV.CODOPETRX LIKE 'SRSA%' THEN 'SRACTIVA' WHEN SAV.CODOPETRX LIKE 'SRRE%' THEN 'SRREDACTIVA' WHEN SAV.CODOPETRX LIKE 'QREA%' THEN 'QREDPE' WHEN SAV.CODOPETRX LIKE 'SRR6%' THEN 'SRREDPE' WHEN SAV.CODOPETRX LIKE 'BKLB%' THEN 'BKLBANCA' WHEN SAV.CODOPETRX LIKE 'C2CR%' THEN 'C2CREMPR' WHEN SAV.CODOPETRX LIKE 'C2PA%' THEN 'C2PAGREMPR' WHEN SAV.CODOPETRX LIKE 'NTR%' THEN 'NTR' WHEN SAV.CODOPETRX LIKE 'DADJBANMP%' THEN 'DADJTRX' WHEN SAV.CODOPETRX LIKE 'DIV%' THEN 'DIV' WHEN SAV.CODOPETRX LIKE 'GMC%' THEN 'GMCOBRO' WHEN SAV.CODOPETRX LIKE 'KTR%' THEN 'KTR' WHEN SAV.CODOPETRX LIKE 'NIP%' THEN 'NIP' WHEN SAV.CODOPETRX LIKE 'TCR%' THEN 'TCR' WHEN SAV.CODOPETRX LIKE 'VTNB%' THEN 'VTNBCOBRO' WHEN SAV.CODOPETRX LIKE 'SREMAP%' THEN 'SREMAP' WHEN SAV.CODOPETRX LIKE 'VTNB%' AND SAV.destrx LIKE '%ATM%' THEN 'VTNBATM' WHEN SAV.CODOPETRX LIKE 'VTNB%' AND SAV.destrx LIKE '%COBRANZA%' THEN 'VTNBCOBRANZA' WHEN SAV.CODOPETRX LIKE 'VTNB%' AND SAV.destrx LIKE '%RAPP%' THEN 'VTNBRAPPI' WHEN SAV.CODOPETRX LIKE 'SREMAP%' AND SAV.destrx LIKE '%DCAMAYORISTA%' THEN 'SREMAPMAY' WHEN SAV.CODOPETRX LIKE 'SREMAP%' AND SAV.destrx LIKE '%DCAMINORISTA%' THEN 'SREMAPMIN' WHEN SAV.CODOPETRX LIKE 'SRSA%' AND SAV.destrx LIKE '%ATMBM%' THEN 'SRSAATMBM' WHEN SAV.CODOPETRX LIKE 'SRSA%' AND SAV.destrx LIKE '%OTRA%' THEN 'SRSAOTRA' WHEN SAV.CODOPETRX LIKE 'SRSA%' AND SAV.destrx LIKE '%BCAMAYORISTA%' THEN 'SRSAMAY' WHEN SAV.CODOPETRX LIKE 'SRSA%' AND SAV.destrx LIKE '%BCAMINORISTA%' THEN 'SRSAMIN' WHEN SAV.CODOPETRX LIKE 'SRRE%' AND SAV.destrx LIKE '%ATM%' THEN 'SRREATM' WHEN SAV.CODOPETRX LIKE 'SRRE%' AND SAV.destrx LIKE '%VENTANILLA%' THEN 'SRREVENT' WHEN SAV.CODOPETRX LIKE 'SRRE%' AND SAV.destrx LIKE '%OTRA%' THEN 'SRREOTRA' WHEN SAV.CODOPETRX LIKE 'SRRE%' AND SAV.destrx LIKE '%BCAMAYORISTA%' THEN 'SRREMAY' WHEN SAV.CODOPETRX LIKE 'SRRE%' AND SAV.destrx LIKE '%BCAMINORISTA%' THEN 'SRREMIN' WHEN SAV.CODOPETRX LIKE 'QMR%' AND SAV.destrx LIKE '%CCLIENTE%' THEN 'QMRCC' WHEN SAV.CODOPETRX LIKE 'QMR%' AND SAV.destrx LIKE '%ATMBM%' THEN 'QMRATMBM' WHEN SAV.CODOPETRX LIKE 'QMR%' AND SAV.destrx LIKE '%OTRA%' THEN 'QMROTRA' WHEN SAV.CODOPETRX LIKE 'QMR%' AND SAV.destrx LIKE '%BCAMAYORISTA%' THEN 'QMRMAY' WHEN SAV.CODOPETRX LIKE 'QMR%' AND SAV.destrx LIKE '%BCAMINORISTA%' THEN 'QMRMIN' WHEN SAV.CODOPETRX LIKE 'QRET%' AND SAV.destrx LIKE '%CCLIENTE%' THEN 'QRETCC' WHEN SAV.CODOPETRX LIKE 'QRET%' AND SAV.destrx LIKE '%ATMBM%' THEN 'QRETATMBM' WHEN SAV.CODOP
+    "Tipo de Transformación": "Transformación compleja con CASE WHEN",
+    "Joins y Filtros": "Proviene de CTE_SAVING que contiene múltiples CASEs basados en CODOPETRX y destrx",
+    "Riesgos": "Lógica compleja con múltiples condiciones LIKE y ...igüedad en condición 'LIKE 'A%'' que aparece en varios casos.",
+    "Notas": ""
+  },
+  {
+    "Tabla Final": "catalog_lhcl_prod_bcp.bcp_edv_planmayorista_001.dtr_ptrans_mart_transacciones_v8",
+    "Columna Final": "tip_transaccion",
+    "Tabla(s) Fuente": [
+      "catalog_lhcl_prod_bcp.bcp_udv_int_vu.h_transaccioncuentadeposito"
+    ],
+    "Campo(s) Fuente": "CODINDICADOR derivado",
+    "Expresión de Transformación": "CASE WHEN CODINDICADOR IN ('QTACTIVA','QTACTIVAGP','QTACTIVAMC','QTACTIVAGRUPAL','QTACTIVAME','KANTACTIVA','SRACTIVAGP','QREDACTIVA','SRACTIVA','SRREDACTIVA','QREDPE','SRREDPE') THEN 'MONETARIO' WHEN CODINDICADOR IN ('BKLBANCA','C2CREMPR','C2PAGREMPR','NTR','DADJTRX','DIV','GMCOBRO','KTR','NIP','TCR','VTNBCOBRO','SREMAP','VTNBATM','VTNBCOBRANZA','VTNBRAPPI','SREMAPMAY','SREMAPMIN') THEN 'NO MONETARIO' ELSE 'OTRO' END AS tip_transaccion",
+    "Tipo de Transformación": "Transformación condicional basada en CODINDICADOR",
+    "Joins y Filtros": "Deriva del resultado de la columna CODINDICADOR",
+    "Riesgos": "Posible desalineación si se agregan nuevos valores de CODINDICADOR sin actualizar la lógica",
+    "Notas": ""
+  },
+  {
+    "Tabla Final": "catalog_lhcl_prod_bcp.bcp_edv_planmayorista_001.dtr_ptrans_mart_transacciones_v9",
+    "Columna Final": "numoper",
+    "Tabla(s) Fuente": [
+      "catalog_lhcl_prod_bcp.bcp_udv_int_vu.h_transaccioncuentadeposito"
+    ],
+    "Campo(s) Fuente": "Agregación COUNT(1)",
+    "Expresión de Transformación": "SUM(1) AS ELE_NUMOPER o MAN_NUMOPER",
+    "Tipo de Transformación": "Agregación con cast a varchar(90)",
+    "Joins y Filtros": "Agrupación por codinternocomputacional y CODINDICADOR en las CTEs",
+    "Riesgos": "Conversión de número a varchar puede perder formato",
+    "Notas": ""
+  },
+  {
+    "Tabla Final": "catalog_lhcl_prod_bcp.bcp_edv_planmayorista_001.dtr_ptrans_mart_transacciones_v10",
+    "Columna Final": "monto",
+    "Tabla(s) Fuente": [
+      "catalog_lhcl_prod_bcp.bcp_udv_int_vu.h_transaccioncuentadeposito",
+      "catalog_lhcl_prod_bcp.bcp_udv_int_vu.h_tipocambio"
+    ],
+    "Campo(s) Fuente": "mtotrx, MTOCAMBIOMONEDAORIGENMONEDADESTINO, CODMONEDA",
+    "Expresión de Transformación": "SUM(CASE WHEN SAV.CODMONEDA='PE' THEN SAV.mtotrx WHEN SAV.CODMONEDA<>'PE' THEN SAV.mtotrx * TC.MTOCAMBIOMONEDAORIGENMONEDADESTINO END) AS ELE_MONTO o MAN_MONTO",
+    "Tipo de Transformación": "Agregación condicional con conversión de moneda y cast a decimal(31,14)",
+    "Joins y Filtros": "LEFT JOIN con h_tipocambio para conversión de moneda",
+    "Riesgos": "Posibles valores NULL si no hay tipo de cambio disponible",
+    "Notas": ""
+  },
+  {
+    "Tabla Final": "catalog_lhcl_prod_bcp.bcp_edv_planmayorista_001.dtr_ptrans_mart_transacciones_v11",
+    "Columna Final": "fecrutina",
+    "Tabla(s) Fuente": [],
+    "Campo(s) Fuente": "codmes",
+    "Expresión de Transformación": "date_format(last_day(to_date(concat(INT(codmes), '01'), 'yyyyMMdd')), 'yyyy-MM-dd') AS fecrutina",
+    "Tipo de Transformación": "Transformación de fecha con cast a DateType",
+    "Joins y Filtros": "",
+    "Riesgos": "Dependiente de la correcta formación del codmes",
+    "Notas": ""
+  },
+  {
+    "Tabla Final": "catalog_lhcl_prod_bcp.bcp_edv_planmayorista_001.dtr_ptrans_mart_transacciones_v12",
+    "Columna Final": "fecactualizacionregistro",
+    "Tabla(s) Fuente": [],
+    "Campo(s) Fuente": "",
+    "Expresión de Transformación": "current_timestamp().alias(\"fecactualizacionregistro\")",
+    "Tipo de Transformación": "Función de sistema",
+    "Joins y Filtros": "",
+    "Riesgos": "Ninguno",
+    "Notas": ""
+  },
+  {
+    "Tabla Final": "catalog_lhcl_prod_bcp.bcp_edv_planmayorista_001.dtr_ptrans_mart_transacciones_v13",
+    "Columna Final": "tipfrecuenciaregistro",
+    "Tabla(s) Fuente": [],
+    "Campo(s) Fuente": "",
+    "Expresión de Transformación": "lit('M').alias(\"tipfrecuenciaregistro\")",
+    "Tipo de Transformación": "Literal constante con cast a varchar(1)",
+    "Joins y Filtros": "",
+    "Riesgos": "Ninguno",
+    "Notas": ""
+  },
+  {
+    "Tabla Final": "catalog_lhcl_prod_bcp.bcp_edv_planmayorista_001.dtr_ptrans_mart_transacciones_v14",
+    "Columna Final": "codmes",
+    "Tabla(s) Fuente": [],
+    "Campo(s) Fuente": "",
+    "Expresión de Transformación": "lit({{PRM_CODMES}}).alias(\"codmes\")",
+    "Tipo de Transformación": "Literal constante con cast a INT",
+    "Joins y Filtros": "",
+    "Riesgos": "Ninguno",
+    "Notas": ""
+  },
+  {
+    "Tabla Final": "catalog_lhcl_prod_bcp.bcp_edv_planmayorista_001.dtr_ptrans_mart_transacciones_v15",
+    "Columna Final": "codinternocomputacional",
+    "Tabla(s) Fuente": [
+      "catalog_lhcl_prod_bcp.bcp_udv_int_vu.h_transaccioncuentadeposito",
+      "catalog_lhcl_prod_bcp.bcp_ddv_cmaplamay_infoclimay_vu.hm_clienteplamay"
+    ],
+    "Campo(s) Fuente": "codinternocomputacional",
+    "Expresión de Transformación": "t.codinternocomputacional",
+    "Tipo de Transformación": "Mapeo directo con cast a varchar(30)",
+    "Joins y Filtros": "Proviene de múltiples JOINs en la función SAVING()",
+    "Riesgos": "Campo clave para JOINs, posible pérdida de regist...ncidencia. En CLIENTES_PERFIL se aplica TRIM() a este campo.",
+    "Notas": ""
+  }
+]

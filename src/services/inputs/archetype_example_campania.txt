@@ -1,0 +1,261 @@
+```python
+from pyspark_archetype.common.dicts import LazyDict
+from pyspark import StorageLevel
+from pyspark_archetype.parameters.process_parameter import Joins
+from pyspark_archetype.transformation.transformer import BaseTransformer
+from typing import List
+from pyspark.sql.functions import col,lit,current_timestamp, when, ntile, count, coalesce, to_date
+from pyspark.sql.window import Window
+from pyspark.sql import Column, DataFrame, SparkSession
+from datetime import datetime, timedelta
+from pyspark.sql.types import DecimalType, StringType, IntegerType
+
+
+class Transformation(BaseTransformer, Joins):
+    """
+    Transformations associated with the generation of .
+    """
+
+    def __init__(self) -> None:
+        """
+        Instance from Reader and Writer
+        """
+        super().__init__()
+        self._local_parameters = self.parameters
+        self.FECHA_RUTINA = self._local_parameters["PRM_SPARK_FECHA_RUTINA"]
+
+        self.prm_spark_esquema_ddv_campaniavdi = self._local_parameters["PRM_SPARK_ESQUEMA_DDV_CAMPANIAVDI"]
+        self.prm_spark_esquema_udv_int = self._local_parameters["PRM_SPARK_ESQUEMA_UDV_INT"]
+        self.catalogo = self._local_parameters["PRM_SPARK_CATALOG"]
+        self.prm_spark_esquema_ddv_dyaanlytc_an_bminor = self._local_parameters["PRM_SPARK_ESQUEMA_DDV_DYAANLYTC_AN_BMINOR"]
+        self.prm_spark_environment = self._local_parameters["PRM_SPARK_ENVIRONMENT"]
+
+        self._keys_list_pol = ["codclavepartycli", "fecdia", "codproductovdi", "tiprolcli", "codcampaniavdi", "codmes"]
+
+        fecrutina = self.FECHA_RUTINA
+        if not fecrutina:
+            fecrutina = datetime.today().strftime("%Y-%m-%d")
+        self.FECHA_RUTINA = fecrutina
+
+        dt_rutina = datetime.strptime(fecrutina, "%Y-%m-%d")
+        mes_anterior_dt = dt_rutina.replace(day=1) - timedelta(days=1)
+
+        self.codmes_propension = int(mes_anterior_dt.strftime("%Y%m"))
+        self.codmes_campania = int(dt_rutina.strftime("%Y%m"))
+        self.fecha_dia_campania = dt_rutina.strftime("%Y-%m-%d")
+
+    @staticmethod
+    def print_output(valor: str) -> None:
+        """
+        Return impresion of all to use
+        :param valor (str) valor a imprimir
+        :return None
+        """
+        print(f"{valor}")
+
+    def logger_info(self, text: str, logger_type: str) -> None:
+        """
+        Imprimir mensaje modo log y print
+        :param text: mensaje a imprimir.
+        :param logger_type: Tipo de Logger.
+        :return:
+        """
+        if logger_type == 'i':
+            self._reader.logger.info(text)
+            self.print_output(f'INFO: {text}')
+        if logger_type == 'e':
+            self._reader.logger.error(text)
+            self.print_output(f'ERROR: {text}')
+
+    @staticmethod
+    def __extract_columns_from_df_sin_alias(df: DataFrame) -> List[Column]:
+        return [col(c.split(".")[-1]) for c in df.columns]
+
+    def __separar_unicos_de_rejectados(self, data_df: DataFrame, key_cols_list: List[str]) -> [DataFrame, DataFrame]:
+        indice_name_col = "INDICE"
+        tipo_reject_name_col = "TIPOREJECT"
+        indice_col = count(lit(1)).over(Window.partitionBy([col(x) for x in key_cols_list])).alias(indice_name_col)
+        data_indixe_df = data_df.select(
+            self.__extract_columns_from_df_sin_alias(data_df) +
+            [indice_col]
+        )
+        data_main_df = data_indixe_df.filter(col(indice_name_col) == 1).select(
+            self.__extract_columns_from_df_sin_alias(data_df)
+        )
+        data_rej_df = data_indixe_df.filter(col(indice_name_col) > 1).select(
+            self.__extract_columns_from_df_sin_alias(data_df) +
+            [lit('KEY').alias(tipo_reject_name_col)]
+        )
+        return [data_main_df, data_rej_df]
+
+
+    def get_propension_df(self) -> DataFrame:
+        """
+        Lectura única de HM_SCOREPROPENSIONCOMPRAFONDOMUTUO con filtro temprano al codmes de propensión.
+        """
+        src = self._reader.read(
+            table="HM_SCOREPROPENSIONCOMPRAFONDOMUTUO",
+            schema=self.prm_spark_esquema_ddv_dyaanlytc_an_bminor,
+            catalog=self.catalogo,
+            fields=["codclavepartycli", "numscorepropensionfondomutuoajustadocli", "codmes"]
+        ).filter(col("codmes") == self.codmes_propension).select(
+            col("codclavepartycli"),
+            col("numscorepropensionfondomutuoajustadocli").alias("SCORE")
+        )
+
+        return src
+
+    def get_cliente_df(self) -> DataFrame:
+        """
+        Lectura de M_CLIENTE con filtros tempranos de subsegmento y registro no eliminado.
+        """
+        src = self._reader.read(
+            table="M_CLIENTE",
+            schema=self.prm_spark_esquema_udv_int,
+            catalog=self.catalogo,
+            fields=[
+                "codclavepartycli",
+                "codclaveunicocli",
+                "tiprolcli",
+                "codinternocomputacional",
+                "codsubsegmento",
+                "flgregeliminadofuente"
+            ]
+        ).filter(
+            (col("flgregeliminadofuente") == "N") &
+            (col("codsubsegmento").isin("LEN", "X1N", "M1N"))
+        ).select(
+            col("codclavepartycli"),
+            col("codclaveunicocli"),
+            col("tiprolcli"),
+            col("codinternocomputacional"),
+            col("codsubsegmento")
+        )
+
+        return src
+
+    @staticmethod
+    def calcular_percentil_propension(propension_df: DataFrame) -> DataFrame:
+        """
+        Calcula el percentil de propensión usando ntile sobre el score ordenado descendente.
+        """
+        window_spec = Window.orderBy(coalesce(col("SCORE"), lit(0)).desc())
+
+        return propension_df.select(
+            col("codclavepartycli"),
+            col("SCORE"),
+            ntile(100).over(window_spec).alias("PERCENTIL_FM")
+        )
+
+    @staticmethod
+    def filtrar_clientes_campania(propension_decil_df: DataFrame, cliente_df: DataFrame) -> DataFrame:
+        """
+        Join entre propensión con percentil y clientes, aplicando filtros de percentil y subsegmento.
+        Aplica alias explícitos para joins con columnas compartidas.
+        """
+        propension = propension_decil_df.alias("p")
+        cliente = cliente_df.alias("m")
+
+        return propension.join(
+            cliente,
+            col("p.codclavepartycli") == col("m.codclavepartycli"),
+            "inner"
+        ).filter(
+            (col("PERCENTIL_FM") > 5) &
+            col("m.codsubsegmento").isin("LEN", "X1N")
+        ).select(
+            col("p.codclavepartycli"),
+            col("m.codinternocomputacional"),
+            col("m.codclaveunicocli"),
+            col("m.tiprolcli"),
+            col("m.codsubsegmento"),
+            col("PERCENTIL_FM")
+        )
+
+    def construir_campania_final(self, ffmm_df: DataFrame) -> DataFrame:
+        """
+        Construcción del DataFrame final de campaña con todas las columnas requeridas.
+        Consolidado en un único select sin withColumn.
+        """
+        return ffmm_df.select(
+            col("codclavepartycli"),
+            col("tiprolcli"),
+            lit("AHORR").cast(StringType()).alias("codproductovdi"),
+            lit("AHORR0008").cast(StringType()).alias("codcampaniavdi"),
+            lit(self.codmes_campania).cast(IntegerType()).alias("codmes"),
+            col("codinternocomputacional"),
+            col("codclaveunicocli"),
+            lit("Cuenta Ahorro").cast(StringType()).alias("desproductovdi"),
+            lit("Campana Fondos Mutuos").cast(StringType()).alias("descampaniavdi"),
+            col("PERCENTIL_FM").cast(DecimalType(21, 4)).alias("mtometaproductopasivosol"),
+            when(col("codsubsegmento") == "X1N", lit(1))
+            .when(col("codsubsegmento") == "LEN", lit(2))
+            .otherwise(lit(None))
+            .cast(DecimalType(21, 4))
+            .alias("mtobonometaproductopasivocumplidasol"),
+            lit("S").cast(StringType()).alias("flgclimensajeinstantaneobcamovil"),
+            lit("P").cast(StringType()).alias("codpilotocontrolvdi"),
+            lit("Piloto").cast(StringType()).alias("despilotocontrolvdi"),
+            lit("Piloto").cast(StringType()).alias("desglosafinalidadpilotocontrol"),
+            lit("S").cast(StringType()).alias("flgclienviocomunicacion"),
+            to_date(lit(self.fecha_dia_campania)).alias("fecdia"),
+            current_timestamp().alias("fecactualizacionregistro")
+        )
+
+
+    def transformer(self) -> None:
+        """
+        Entry point for building the new HD_CLIENTECAMPANIACUENTAAHORROVDI_DF table
+        """
+        self.logger_info("####### LECTURA DE INPUTS #######", "i")
+        self.logger_info(">>> Lectura fuente: HM_SCOREPROPENSIONCOMPRAFONDOMUTUO", "i")
+        propension_df = self.get_propension_df()
+
+        self.logger_info(">>> Lectura fuente: M_CLIENTE", "i")
+        cliente_df = self.get_cliente_df()
+
+        # Transformaciones
+        self.logger_info("####### TRANSFORMACIONES #######", "i")
+        self.logger_info(">>> Cálculo de percentil de propensión", "i")
+        propension_decil_df = self.calcular_percentil_propension(propension_df)
+
+        self.logger_info(">>> Filtrado de clientes para campaña", "i")
+        ffmm_df = self.filtrar_clientes_campania(propension_decil_df, cliente_df)
+
+        self.logger_info(">>> Construcción del DataFrame final de campaña", "i")
+        df_final = self.construir_campania_final(ffmm_df)
+
+
+
+        self.logger_info("FUNCION REJECTADOS","i")
+        hd_clientecampaniacuentaahorrovdi1_df, hd_clientecampaniacuentaahorrovdi1_df_rej = \
+            self.__separar_unicos_de_rejectados(df_final, self._keys_list_pol)
+
+        self.logger_info("INICIO ESCRITURA","i")
+
+        lazy_df = LazyDict({
+            "hd_clientecampaniacuentaahorrovdi": {
+                "dataframe": hd_clientecampaniacuentaahorrovdi1_df,
+                "table": "HD_CLIENTECAMPANIACUENTAAHORROVDI",
+                "schema": "BCP_DDV_VDI_CAMPANIAVDI",
+                "catalog": self.catalogo,
+                "partitionBy": ["codmes"],
+                "mode": "append"
+            }
+            ,
+            "hd_clientecampaniacuentaahorrovdi_rej": {
+                "dataframe": hd_clientecampaniacuentaahorrovdi1_df_rej,
+                "table": "HD_CLIENTECAMPANIACUENTAAHORROVDI_REJ",
+                "schema": "BCP_DDV_VDI_CAMPANIAVDI",
+                "catalog": self.catalogo,
+                "partitionBy": ["codmes"],
+                "mode": "append"
+            }
+        })
+
+        self._writer.write(lazy_df)
+        self.logger_info(f"> Fin de proceso", "i")
+
+        self.logger_info(">>>::: FINALIZA EL PROCESO ::", "i")
+        pass
+```

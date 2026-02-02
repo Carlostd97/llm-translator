@@ -98,9 +98,7 @@ class Transformation(BaseTransformer, Joins):
                     "codsubsegmento",
                     "codmes",
                     "codsector"]
-        )
-
-        return src.filter(col("codmes") == self.codmes_actual).select(
+        ).filter(col("codmes") == self.codmes_actual).select(
             col("codclavepartycli"),
             col("codinternocomputacional"),
             col("destipclasifriesgobcp"),
@@ -109,6 +107,8 @@ class Transformation(BaseTransformer, Joins):
             col("codsector"),
             col("codmes")
         )
+
+        return src
 
     def get_jerarquia_plamay_df(self) -> DataFrame:
         """
@@ -121,14 +121,14 @@ class Transformation(BaseTransformer, Joins):
             fields=["codmes",
                     "codsector",
                     "codbcasectorista"]
-        )
-        # Usa el máximo periodo calculado desde cliente_plamay
-        return src.filter(
+        ).filter(
             (col("codmes") == self.codmes_actual) & (col("codbcasectorista").isin("COR", "EMP", "INT", "NEG"))
         ).select(
             col("codmes"),
             col("codsector")
         )
+
+        return src
 
     def get_tipo_cambio_df(self) -> DataFrame:
         """
@@ -187,7 +187,7 @@ class Transformation(BaseTransformer, Joins):
         """
         Transacciones de cuentas de depósito acotadas al mes de la fecha de rutina.
         """
-        return self._reader.read(
+        src = self._reader.read(
             table="H_TRANSACCIONCUENTADEPOSITO",
             schema=self.prm_spark_esquema_udv_int,
             catalog=self.catalogo,
@@ -200,6 +200,8 @@ class Transformation(BaseTransformer, Joins):
         ).filter(
             col("fecdia").between(self.fec_ini_mes, self.fec_fin_mes)
         )
+
+        return src
 
     # -----------------------
     # MÉTODOS DE NEGOCIO

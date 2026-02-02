@@ -1,0 +1,390 @@
+´´´python
+
+# Databricks notebook source
+#***************************************************************************************************************/
+# @section import
+#***************************************************************************************************************/
+from pyspark.sql.functions import col, to_date, expr, lit, current_timestamp, when,date_format,last_day,concat
+from pyspark.sql.types import (StructType,StructField,StringType,IntegerType,DecimalType,DateType,TimestampType)
+
+from datetime import datetime
+from dateutil.relativedelta import relativedelta
+
+# COMMAND ----------
+
+# COMMAND ----------
+
+fecha_sistema = datetime.today().strftime("%Y-%m-%d")
+dbutils.widgets.text("PRM_SPARK_FECHA_RUTINA",fecha_sistema)
+PRM_SPARK_FECHA_RUTINA = str(dbutils.widgets.get("PRM_SPARK_FECHA_RUTINA")).strip().lower()
+
+# Convertir a datetime
+dt_rutina = datetime.strptime(PRM_SPARK_FECHA_RUTINA, "%Y-%m-%d")
+dt_rutina_mes_anterior = dt_rutina + relativedelta(months=-1)
+
+# Calcular codmes en formato YYYYMM
+PRM_CODMES = int(dt_rutina_mes_anterior.strftime("%Y%m"))
+
+# COMMAND ----------
+
+# COMMAND ----------
+
+def MAX_CODMES():
+    return spark.sql(f"""SELECT {{PRM_CODMES}} AS maxcodmes""").first()['maxcodmes']
+vMaxCodmes = MAX_CODMES()
+
+# COMMAND ----------
+
+# COMMAND ----------
+
+from pyspark.sql.functions import day, month, year, last_day, to_date
+
+def get_last_day_of_month(codmes):
+    year = int(str(codmes)[:4])
+    month = int(str(codmes)[4:])
+    df = spark.sql(f"SELECT last_day(to_date('{{year}}-{{month}}-01')) as vFecFinMes")
+    return df.collect()[0][0]
+
+vFecFinMes = get_last_day_of_month(vMaxCodmes) #viene de celda anterior
+print(vFecFinMes)
+
+# COMMAND ----------
+
+# COMMAND ----------
+
+from pyspark.sql.functions import day, month, year, to_date
+
+def get_first_day_of_month(codmes):
+    year = int(str(codmes)[:4])
+    month = int(str(codmes)[4:])
+    df = spark.sql(f"SELECT to_date('{{year}}-{{month}}-01') as vFecIniMes")
+    return df.collect()[0][0]
+
+vFecIniMes = get_first_day_of_month(vMaxCodmes) #viene de celda anterior
+print(vFecIniMes)
+
+# COMMAND ----------
+
+# COMMAND ----------
+
+def CLIENTES_PERFIL():
+    return spark.sql(f"""
+ SELECT
+  CASE WHEN CLI.desbcasectoristaajustado='INTERNACIONAL' THEN 'CORPORATIVA' 
+        ELSE CLI.desbcasectoristaajustado END desbcasectoristaajustado,
+  CLI.codclavepartycli,
+  TRIM(CLI.codinternocomputacional) AS codinternocomputacional -- Tiene espacios
+   , CLI.destipclasifriesgobcp
+   ,CLI.codsubsegmento
+  FROM catalog_lhcl_prod_bcp.bcp_ddv_cmaplamay_infoclimay_vu.hm_clienteplamay CLI
+  INNER JOIN catalog_lhcl_prod_bcp.bcp_ddv_cmaplamay_infoclimay_vu.hm_jerarquiafuncionalplamay jer on jer.codmes=cli.codmes AND CLI.codsector=JER.codsector
+  WHERE CLI.codmes= {{vMaxCodmes}}
+    AND jer.codbcasectorista IN ('COR','EMP','INT','NEG')
+""") 
+
+# COMMAND ----------
+
+# COMMAND ----------
+
+def HM_TIPOCAMBIO():
+    return spark.sql(f"""  
+    
+    SELECT * FROM (
+        SELECT ROW_NUMBER() OVER(PARTITION BY
+        date_format(TC.FECTIPCAMBIO,'yyyyMM'), CODMONEDAORIGEN ORDER BY FECTIPCAMBIO DESC) AS FILA
+        , CODMONEDAORIGEN
+        , CODMONEDADESTINO
+        , MTOCAMBIOMONEDAORIGENMONEDADESTINO
+        , date_format(TC.FECTIPCAMBIO,'yyyyMM') CODMESCAMBIO
+        , FECTIPCAMBIO
+        FROM catalog_lhcl_prod_bcp.bcp_udv_int_vu.h_tipocambio TC
+        WHERE TC.MTOCAMBIOMONEDAORIGENMONEDADESTINO > 0
+        AND TC.DESTIPCLASIFINTERNATIPCAMBIO = 'TIPO DE CAMBIO SBS'
+        AND TC.codmonedadestino='0001'
+        AND date_format(TC.FECTIPCAMBIO,'yyyyMM')={{vMaxCodmes}}
+    ) A WHERE A.FILA = 1 
+    """)
+
+# COMMAND ----------
+
+# COMMAND ----------
+
+def SAVING():
+   return spark.sql(f"""
+    
+WITH  CTE_SAVING_UNIV AS(
+   SELECT 
+    SAV.CODCLAVECTA,
+    SAV.CODOPETRX,
+    SAV.destrx,
+    SAV.mtotrx,
+    SAV.CODMONEDA,
+    CLI.codinternocomputacional,
+    CUE.FECAPERTURA,
+    CUE.CODPRODUCTO
+   FROM catalog_lhcl_prod_bcp.bcp_udv_int_vu.h_transaccioncuentadeposito SAV
+   INNER JOIN catalog_lhcl_prod_bcp.bcp_udv_int_vu.m_cuentafinanciera CUE ON SAV.CODCLAVECTA = CUE.CODCLAVECTA
+   INNER JOIN Clientes_Perfil AS CLI ON CUE.codclavepartycli = CLI.codclavepartycli
+   WHERE SAV.FECDIA>='{{vFecIniMes}}' AND SAV.FECDIA<='{{vFecFinMes}}'
+)
+-----------------------------------------------------------------------------
+-----------------------------------------------------------------------------
+, saving_01 AS (
+SELECT 
+    SAV.codinternocomputacional,
+    CASE 
+    WHEN SAV.CODOPETRX ='4402' AND SAV.destrx LIKE 'PAG LETRA%' THEN 'PTLETR'
+    WHEN SAV.CODOPETRX ='4703' AND SAV.destrx LIKE 'DETRACC%' THEN 'PIDSUN'
+    WHEN SAV.CODOPETRX ='4703' AND SAV.destrx LIKE 'DTR.MSV%' THEN 'PIDSUN'
+    WHEN SAV.CODOPETRX ='4753' AND SAV.destrx LIKE 'PAGOS AFP%' THEN 'PIPAFP'
+    WHEN SAV.CODOPETRX ='4752' AND SAV.destrx LIKE 'A%' THEN 'PISADU'
+    WHEN SAV.CODOPETRX ='4704' AND SAV.destrx LIKE 'PAG IMP%' THEN 'PISPDT'
+    WHEN SAV.CODOPETRX ='4402' AND SAV.destrx LIKE 'A%' THEN 'TRTACT'
+    WHEN SAV.CODOPETRX ='4508' AND SAV.destrx LIKE 'BCR-%' THEN 'TRBCR'
+    WHEN SAV.CODOPETRX ='4509' AND SAV.destrx LIKE 'BCR-%' THEN 'TRBCR'
+    WHEN SAV.CODOPETRX ='4402' AND SAV.destrx LIKE 'TRANSFERENCIA CCE%' THEN 'TRCCE'
+    WHEN SAV.CODOPETRX ='4406' AND SAV.destrx LIKE 'TRANSFERENCIA CCE%' THEN 'TRCCE'
+    WHEN SAV.CODOPETRX ='4405' AND SAV.destrx LIKE '%TLC%CHQGER%' THEN 'CGCOTL'
+    WHEN SAV.CODOPETRX ='4912' AND SAV.destrx LIKE 'COMIS.PAGO DETRACC%' THEN 'PIDSUC'
+    WHEN SAV.CODOPETRX ='2601' AND SAV.destrx LIKE '%SERVICIO CREDICARGO%' THEN 'RCCRDA'
+    WHEN SAV.CODOPETRX ='2701' AND SAV.destrx LIKE 'TRANSF DE OTRA CTA%' THEN 'RCTINA'
+    WHEN SAV.CODOPETRX ='4406' AND SAV.destrx LIKE 'A%' THEN 'TRTECP'
+    WHEN SAV.CODOPETRX ='2701' AND SAV.destrx LIKE 'TRAN.CTAS.TERC.HK%' THEN 'RCTINA'
+    WHEN SAV.CODOPETRX ='2701' AND SAV.destrx LIKE 'TRAN.CTAS.TERC.BM%' THEN 'RCTINA'     
+    END AS CODINDICADOR,
+    SUM(1) AS ELE_NUMOPER,
+    SUM(CASE WHEN SAV.CODMONEDA='0001' THEN SAV.mtotrx ELSE SAV.mtotrx*TC.MTOCAMBIOMONEDAORIGENMONEDADESTINO END) AS ELE_MONTO 
+    FROM CTE_SAVING_UNIV AS SAV 
+    LEFT JOIN CTE_HM_TIPOCAMBIO TC ON TC.codmonedaorigen = SAV.CODMONEDA
+    AND SAV.CODOPETRX IN ('4402','4703','4753','4752','4704','4508','4509','4406','4405','4912','2601','2701')
+    AND 
+    (
+    SAV.destrx LIKE 'PAG LETRA%' OR
+    SAV.destrx LIKE 'DETRACC%' OR
+    SAV.destrx LIKE 'DTR.MSV%' OR
+    SAV.destrx LIKE 'PAGOS AFP%' OR
+    SAV.destrx LIKE 'A%' OR
+    SAV.destrx LIKE 'PAG IMP%' OR
+    SAV.destrx LIKE 'BCR-%' OR
+    SAV.destrx LIKE 'TRANSFERENCIA CCE%' OR
+    SAV.destrx LIKE '%TLC%CHQGER%' OR
+    SAV.destrx LIKE 'COMIS.PAGO DETRACC%' OR
+    SAV.destrx LIKE '%SERVICIO CREDICARGO%' OR
+    SAV.destrx LIKE 'TRANSF DE OTRA CTA%' OR
+    SAV.destrx LIKE 'TRAN.CTAS.TERC.HK%' OR
+    SAV.destrx LIKE 'TRAN.CTAS.TERC.BM%'
+    )
+    GROUP BY
+    SAV.codinternocomputacional,
+    CASE 
+    WHEN SAV.CODOPETRX ='4402' AND SAV.destrx LIKE 'PAG LETRA%' THEN 'PTLETR'
+    WHEN SAV.CODOPETRX ='4703' AND SAV.destrx LIKE 'DETRACC%' THEN 'PIDSUN'
+    WHEN SAV.CODOPETRX ='4703' AND SAV.destrx LIKE 'DTR.MSV%' THEN 'PIDSUN'
+    WHEN SAV.CODOPETRX ='4753' AND SAV.destrx LIKE 'PAGOS AFP%' THEN 'PIPAFP'
+    WHEN SAV.CODOPETRX ='4752' AND SAV.destrx LIKE 'A%' THEN 'PISADU'
+    WHEN SAV.CODOPETRX ='4704' AND SAV.destrx LIKE 'PAG IMP%' THEN 'PISPDT'
+    WHEN SAV.CODOPETRX ='4402' AND SAV.destrx LIKE 'A%' THEN 'TRTACT'
+    WHEN SAV.CODOPETRX ='4508' AND SAV.destrx LIKE 'BCR-%' THEN 'TRBCR'
+    WHEN SAV.CODOPETRX ='4509' AND SAV.destrx LIKE 'BCR-%' THEN 'TRBCR'
+    WHEN SAV.CODOPETRX ='4402' AND SAV.destrx LIKE 'TRANSFERENCIA CCE%' THEN 'TRCCE'
+    WHEN SAV.CODOPETRX ='4406' AND SAV.destrx LIKE 'TRANSFERENCIA CCE%' THEN 'TRCCE'
+    WHEN SAV.CODOPETRX ='4405' AND SAV.destrx LIKE '%TLC%CHQGER%' THEN 'CGCOTL'
+    WHEN SAV.CODOPETRX ='4912' AND SAV.destrx LIKE 'COMIS.PAGO DETRACC%' THEN 'PIDSUC'
+    WHEN SAV.CODOPETRX ='2601' AND SAV.destrx LIKE '%SERVICIO CREDICARGO%' THEN 'RCCRDA'
+    WHEN SAV.CODOPETRX ='2701' AND SAV.destrx LIKE 'TRANSF DE OTRA CTA%' THEN 'RCTINA'
+    WHEN SAV.CODOPETRX ='4406' AND SAV.destrx LIKE 'A%' THEN 'TRTECP'
+    WHEN SAV.CODOPETRX ='2701' AND SAV.destrx LIKE 'TRAN.CTAS.TERC.HK%' THEN 'RCTINA'
+    WHEN SAV.CODOPETRX ='2701' AND SAV.destrx LIKE 'TRAN.CTAS.TERC.BM%' THEN 'RCTINA'    
+    END
+)
+
+, saving_02 AS (
+    SELECT 
+        SAV.codinternocomputacional,
+        CASE 
+        WHEN SAV.CODOPETRX ='4909' AND SAV.destrx LIKE 'COM.MANT.CREDINEG%' THEN 'CSCRNE'
+        WHEN SAV.CODOPETRX ='4909' AND TRIM(SAV.destrx) = 'MANT TD ADIC NEG' THEN 'CSCRNE'
+        WHEN SAV.CODOPETRX ='1001' AND SAV.destrx LIKE 'DEP.EN EFECTIVO%' THEN 'RCDEEA'
+        WHEN SAV.CODOPETRX ='2205' AND SAV.destrx LIKE 'TRA O/CTA - AGENTE%' THEN 'RCTCAA'
+        END AS CODINDICADOR,
+        SUM(1) AS MAN_NUMOPER,
+        SUM(CASE WHEN SAV.CODMONEDA='0001' THEN SAV.mtotrx ELSE SAV.mtotrx*TC.MTOCAMBIOMONEDAORIGENMONEDADESTINO END) AS  MAN_MONTO
+    FROM CTE_SAVING_UNIV AS SAV
+    LEFT JOIN CTE_HM_TIPOCAMBIO TC ON TC.codmonedaorigen = SAV.CODMONEDA
+    AND SAV.CODOPETRX IN ('4909','1001','2205')
+    AND
+    (
+    SAV.destrx LIKE 'COM.MANT.CREDINEG%' OR
+    SAV.destrx LIKE 'DEP.EN EFECTIVO%' OR
+    SAV.destrx LIKE 'TRA O/CTA - AGENTE%' OR
+    TRIM(SAV.destrx)= 'MANT TD ADIC NEG'
+    ) 
+    GROUP BY
+    SAV.codinternocomputacional,
+    CASE 
+    WHEN SAV.CODOPETRX ='4909' AND SAV.destrx LIKE 'COM.MANT.CREDINEG%' THEN 'CSCRNE'
+    WHEN SAV.CODOPETRX ='4909' AND TRIM(SAV.destrx) = 'MANT TD ADIC NEG' THEN 'CSCRNE'
+    WHEN SAV.CODOPETRX ='1001' AND SAV.destrx LIKE 'DEP.EN EFECTIVO%' THEN 'RCDEEA'
+    WHEN SAV.CODOPETRX ='2205' AND SAV.destrx LIKE 'TRA O/CTA - AGENTE%' THEN 'RCTCAA' 
+    END
+)
+, saving_03 AS (
+    SELECT 
+    SAV.codinternocomputacional,
+    'RCTRTL' AS CODINDICADOR,
+    SUM(1) AS ELE_NUMOPER,
+    SUM(CASE WHEN SAV.CODMONEDA='0001' THEN SAV.mtotrx ELSE SAV.mtotrx*TC.MTOCAMBIOMONEDAORIGENMONEDADESTINO END) AS ELE_MONTO
+    FROM CTE_SAVING_UNIV AS SAV
+    LEFT JOIN CTE_HM_TIPOCAMBIO TC ON  TC.codmonedaorigen = SAV.CODMONEDA
+	WHERE  SAV.CODOPETRX ='2402'
+    GROUP BY
+    SAV.codinternocomputacional
+
+)
+
+    SELECT 
+        CODINDICADOR,
+        'SAV' AS GRUPOINDICADOR,
+        'E' AS TIP_TRANSACCION,
+        ELE_NUMOPER AS NUMOPER,
+        ELE_MONTO AS MONTO,
+        CODINTERNOCOMPUTACIONAL
+    FROM saving_01
+    WHERE CODINDICADOR IS NOT NULL
+UNION ALL
+    SELECT 
+        CODINDICADOR,
+        'SAV' AS GRUPOINDICADOR,
+        'M' AS TIP_TRANSACCION,
+        MAN_NUMOPER AS NUMOPER,
+        MAN_MONTO AS MONTO,
+        CODINTERNOCOMPUTACIONAL
+    FROM saving_02
+    WHERE CODINDICADOR IS NOT NULL
+UNION ALL
+    SELECT 
+        CODINDICADOR,
+        'SAV' AS GRUPOINDICADOR,
+        'E' AS TIP_TRANSACCION,
+        ELE_NUMOPER AS NUMOPER,
+        ELE_MONTO AS MONTO,
+        CODINTERNOCOMPUTACIONAL
+    FROM saving_03
+    WHERE CODINDICADOR IS NOT NULL
+    """)
+
+# COMMAND ----------
+
+# COMMAND ----------
+
+def MART_TRANSACCIONES():
+  return spark.sql(f"""
+  SELECT
+        NULL AS codclavecic,
+        c.destipclasifriesgobcp AS clasriesgosbs,
+        c.codsubsegmento as codsegmento,
+        c.desbcasectoristaajustado as banca,
+        null flgagente, 
+        {{vMaxCodmes}} codmes,
+        t.codindicador,
+        t.tip_transaccion,
+        t.NUMOPER,
+        t.MONTO,
+        t.codinternocomputacional,
+        t.grupoindicador
+    FROM CTE_SAVING t
+    LEFT JOIN CLIENTES_PERFIL AS c
+        ON t.codinternocomputacional = c.codinternocomputacional
+   """)
+
+# COMMAND ----------
+
+# COMMAND ----------
+
+def dfFinalQuery():
+    return spark.sql(f"""
+    SELECT
+        codclavecic,
+        clasriesgosbs,
+        codsegmento,
+        banca,
+        flgagente,
+        codmes,
+        codindicador,
+        tip_transaccion,
+        numoper,
+        monto,
+        codinternocomputacional,
+        date_format(last_day(to_date(concat(INT(codmes), '01'), 'yyyyMMdd')), 'yyyy-MM-dd') AS fecrutina,
+        grupoindicador
+    FROM MART_TRANSACCIONES 
+    """)
+
+# COMMAND ----------
+
+
+# COMMAND ----------
+
+def transform_schema(df):
+    return df.select(       
+            col("codmes").cast('int').alias("codmes"),
+            col("codclavecic").cast('varchar(90)').alias("codclavecic"),
+            col("clasriesgosbs").cast('varchar(90)').alias("clasriesgosbs"),
+            col("codsegmento").cast('varchar(90)').alias("codsegmento"),
+            col("banca").cast('varchar(90)').alias("banca"),
+            col("flgagente").cast('varchar(90)').alias("flgagente"),
+            col("codindicador").cast('varchar(90)').alias("codindicador"),
+            col("tip_transaccion").cast('varchar(90)').alias("tip_transaccion"),
+            col("numoper").cast('varchar(90)').alias("numoper"),
+            col("monto").cast('decimal(31,14)').alias("monto"),
+            col("codinternocomputacional").cast('varchar(30)').alias("codinternocomputacional"),
+            col("fecrutina").cast(DateType()).alias("fecrutina"),
+            current_timestamp().alias("fecactualizacionregistro"),
+            lit("D").alias("tipfrecuenciaregistro"),
+            col("grupoindicador").cast('varchar(3)').alias("grupoindicador")
+            )
+
+# COMMAND ----------
+
+# COMMAND ----------
+
+def write_to_table(df):
+
+    df.write\
+    .format("delta")\
+    .option("compression", "snappy")\
+    .option("partitionOverwriteMode", "dynamic")\
+    .partitionBy("codmes", "grupoindicador")\
+    .mode("append")\
+    .saveAsTable("catalog_lhcl_prod_bcp.bcp_edv_planmayorista_001.dtr_ptrans_mart_transacciones_v2")
+
+# COMMAND ----------
+
+# COMMAND ----------
+
+def main():     
+    #Query final
+    df_CLIENTES_PERFIL=CLIENTES_PERFIL()
+    df_CLIENTES_PERFIL.createOrReplaceTempView('CLIENTES_PERFIL')
+    
+    df_HM_TIPOCAMBIO=HM_TIPOCAMBIO()
+    df_HM_TIPOCAMBIO.createOrReplaceTempView('CTE_HM_TIPOCAMBIO')
+
+    df_SAVING=SAVING()
+    df_SAVING.createOrReplaceTempView("CTE_SAVING")
+    
+    df_MART_TRANSACCIONES=MART_TRANSACCIONES()
+    df_MART_TRANSACCIONES.createOrReplaceTempView("MART_TRANSACCIONES")
+
+    df_MART_TRANSACC_FINAL = dfFinalQuery()   
+    df= transform_schema(df_MART_TRANSACC_FINAL)
+    write_to_table(df) 
+
+# COMMAND ----------
+
+# COMMAND ----------
+
+# Inicio proceso main()
+if __name__ == "__main__":
+    main()
+´´´
